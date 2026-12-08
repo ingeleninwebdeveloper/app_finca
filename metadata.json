@@ -1,0 +1,6 @@
+{
+  "name": "Finca El Retiro",
+  "description": "Registro sin conexión de vacas, fechas de parto y litros de leche diarios para la finca El Retiro, con respaldo en Excel de Google Drive.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

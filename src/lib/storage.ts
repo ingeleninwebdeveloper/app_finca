@@ -1,0 +1,141 @@
+import type {
+  DriveSyncState,
+  LocalCowChange,
+  LocalExpenseChange,
+  LocalMilkChange,
+  UserRole,
+} from '../types';
+
+const COWS_KEY = 'finca_el_retiro_cows_v1';
+const MILK_KEY = 'finca_el_retiro_milk_v1';
+const EXPENSES_KEY = 'finca_el_retiro_expenses_v1';
+const SYNC_KEY = 'finca_el_retiro_sync_v1';
+const ROLE_KEY = 'finca_el_retiro_role_v1';
+
+export const OWNER_ACCESS_CODE = '2483193';
+
+const DEFAULT_SYNC_STATE: DriveSyncState = {
+  milkPendingSync: false,
+  cowsPendingSync: false,
+  expensesPendingSync: false,
+};
+
+export function createRecordId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+}
+
+export function loadLocalCowChanges(): LocalCowChange[] {
+  try {
+    const raw = localStorage.getItem(COWS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.map((item) => ({
+      ...item,
+      action: item.action === 'delete' ? 'delete' : 'upsert',
+    }));
+  } catch {
+    return [];
+  }
+}
+
+export function saveLocalCowChanges(changes: LocalCowChange[]): void {
+  if (changes.length === 0) {
+    localStorage.removeItem(COWS_KEY);
+    return;
+  }
+  localStorage.setItem(COWS_KEY, JSON.stringify(changes));
+}
+
+export function clearLocalCowChanges(): void {
+  localStorage.removeItem(COWS_KEY);
+}
+
+export function loadLocalMilkChanges(): LocalMilkChange[] {
+  try {
+    const raw = localStorage.getItem(MILK_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.map((item) => ({
+      ...item,
+      action: item.action === 'delete' ? 'delete' : 'upsert',
+    }));
+  } catch {
+    return [];
+  }
+}
+
+export function saveLocalMilkChanges(changes: LocalMilkChange[]): void {
+  if (changes.length === 0) {
+    localStorage.removeItem(MILK_KEY);
+    return;
+  }
+  localStorage.setItem(MILK_KEY, JSON.stringify(changes));
+}
+
+export function clearLocalMilkChanges(): void {
+  localStorage.removeItem(MILK_KEY);
+}
+
+export function loadLocalExpenseChanges(): LocalExpenseChange[] {
+  try {
+    const raw = localStorage.getItem(EXPENSES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.map((item) => ({
+      ...item,
+      action: item.action === 'delete' ? 'delete' : 'upsert',
+    }));
+  } catch {
+    return [];
+  }
+}
+
+export function saveLocalExpenseChanges(changes: LocalExpenseChange[]): void {
+  if (changes.length === 0) {
+    localStorage.removeItem(EXPENSES_KEY);
+    return;
+  }
+  localStorage.setItem(EXPENSES_KEY, JSON.stringify(changes));
+}
+
+export function clearLocalExpenseChanges(): void {
+  localStorage.removeItem(EXPENSES_KEY);
+}
+
+export function loadSyncState(): DriveSyncState {
+  try {
+    const raw = localStorage.getItem(SYNC_KEY);
+    if (!raw) return {...DEFAULT_SYNC_STATE};
+    const parsed = JSON.parse(raw);
+    return {
+      ...DEFAULT_SYNC_STATE,
+      ...(parsed && typeof parsed === 'object' ? parsed : {}),
+    };
+  } catch {
+    return {...DEFAULT_SYNC_STATE};
+  }
+}
+
+export function saveSyncState(state: DriveSyncState): void {
+  localStorage.setItem(SYNC_KEY, JSON.stringify(state));
+}
+
+export function loadUserRole(): UserRole | null {
+  try {
+    const raw = localStorage.getItem(ROLE_KEY);
+    if (raw === 'owner' || raw === 'worker') return raw;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveUserRole(role: UserRole): void {
+  localStorage.setItem(ROLE_KEY, role);
+}
