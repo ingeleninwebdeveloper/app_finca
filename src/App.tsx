@@ -75,6 +75,20 @@ import {
   revokeDrivePermission,
   syncExcelToGoogleDrive,
 } from './lib/googleDrive';
+import {
+  APPS_SCRIPT_TEMPLATE,
+  deleteCowViaBridge,
+  deleteExpenseViaBridge,
+  deleteMilkViaBridge,
+  isValidAppsScriptUrl,
+  pingBridge,
+  readCowsViaBridge,
+  readExpensesViaBridge,
+  readMilkViaBridge,
+  syncCowsViaBridge,
+  syncExpensesViaBridge,
+  syncMilkViaBridge,
+} from './lib/appsScriptBridge';
 import {useOnlineStatus} from './hooks/useOnlineStatus';
 import {MilkSection} from './components/MilkSection';
 import {CowsSection} from './components/CowsSection';
@@ -298,6 +312,7 @@ export default function App() {
   const [hasAccessToken, setHasAccessToken] = useState<boolean>(false);
   const [isLoggingIn, setIsLoggingIn] = useState<boolean>(false);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
+  const [isTestingBridge, setIsTestingBridge] = useState<boolean>(false);
   const [isDiscovering, setIsDiscovering] = useState<boolean>(false);
   const [isManagingAccess, setIsManagingAccess] = useState<boolean>(false);
 
@@ -324,7 +339,7 @@ export default function App() {
     if (isWorkerMode) return;
     setShowCowsDirectory(true);
     if (
-      hasAccessToken &&
+      (hasAccessToken || Boolean(syncState.bridgeUrl)) &&
       isOnline &&
       !driveCowsLoaded &&
       !isLoadingDriveCows
@@ -337,6 +352,7 @@ export default function App() {
     isLoadingDriveCows,
     isOnline,
     isWorkerMode,
+    syncState.bridgeUrl,
   ]);
 
   const showFeedback = useCallback(
@@ -357,18 +373,95 @@ export default function App() {
     []
   );
 
-  // Leer enlace compartido de la finca (?mode=worker&milkId=...&cowsId=...)
+  const handleCopyBridgeScript = async () => {
+    try {
+      await navigator.clipboard.writeText(APPS_SCRIPT_TEMPLATE);
+      showFeedback(
+        'success',
+        'Código copiado. Pégalo en script.google.com y publícalo como Aplicación web ("Cualquier persona").'
+      );
+    } catch {
+      showFeedback(
+        'error',
+        'No se pudo copiar automáticamente al portapapeles. Intenta nuevamente.'
+      );
+    }
+  };
+
+  const handleSaveBridgeUrl = async (rawUrl: string) => {
+    const cleaned = rawUrl.trim();
+    if (!isValidAppsScriptUrl(cleaned)) {
+      showFeedback(
+        'error',
+        'El enlace debe empezar por https://script.google.com/macros/s/... y terminar en /exec.'
+      );
+      return;
+    }
+    if (!isOnline) {
+      showFeedback(
+        'info',
+        'Necesitas conexión a internet para verificar el enlace directo.'
+      );
+      return;
+    }
+
+    setIsTestingBridge(true);
+    try {
+      const res = await pingBridge(cleaned);
+      updateSyncState((prev) => ({
+        ...prev,
+        bridgeUrl: cleaned,
+        folderWebViewLink: res.folderUrl || prev.folderWebViewLink,
+        milkWebViewLink: res.milkUrl || prev.milkWebViewLink,
+        cowsWebViewLink: res.cowsUrl || prev.cowsWebViewLink,
+        expensesWebViewLink: res.expensesUrl || prev.expensesWebViewLink,
+      }));
+      showFeedback(
+        'success',
+        'Conexión directa activada. Ya puedes subir leche, vacas y gastos a Drive sin pedir cuenta ni autorización de Google.'
+      );
+    } catch (err) {
+      showFeedback(
+        'error',
+        err instanceof Error
+          ? err.message
+          : 'No se pudo verificar el enlace directo con Google Apps Script.'
+      );
+    } finally {
+      setIsTestingBridge(false);
+    }
+  };
+
+  const handleClearBridgeUrl = () => {
+    updateSyncState((prev) => {
+      const next = {...prev};
+      delete next.bridgeUrl;
+      return next;
+    });
+    showFeedback(
+      'info',
+      'Enlace directo desconectado en este dispositivo.'
+    );
+  };
+
+  // Leer enlace compartido de la finca (?mode=worker&milkId=...&cowsId=...&bridgeUrl=...)
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const mode = params.get('mode');
     const milkId = params.get('milkId');
     const cowsId = params.get('cowsId');
+    const bridgeUrlParam = params.get('bridgeUrl');
+    const validBridgeUrl =
+      bridgeUrlParam && isValidAppsScriptUrl(bridgeUrlParam)
+        ? bridgeUrlParam.trim()
+        : '';
 
-    if (mode === 'worker' || milkId || cowsId) {
+    if (mode === 'worker' || milkId || cowsId || validBridgeUrl) {
       updateSyncState((prev) => ({
         ...prev,
         milkFileId: milkId || prev.milkFileId,
         cowsFileId: cowsId || prev.cowsFileId,
+        bridgeUrl: validBridgeUrl || prev.bridgeUrl,
       }));
       window.history.replaceState({}, '', window.location.pathname);
 
@@ -379,12 +472,14 @@ export default function App() {
         setActiveTab('leche');
         showFeedback(
           'info',
-          'Modo Trabajador activado. Registra leche o vacas y presiona Guardar y actualizar cuando tengas internet.'
+          validBridgeUrl
+            ? 'Modo Trabajador activado con envío directo a Drive. Registra leche o vacas y presiona Guardar y actualizar.'
+            : 'Modo Trabajador activado. Registra leche o vacas y presiona Guardar y actualizar cuando tengas internet.'
         );
       } else {
         showFeedback(
           'info',
-          'Archivos de leche y vacas vinculados. Elige tu perfil para continuar.'
+          'Configuración de la finca vinculada. Elige tu perfil para continuar.'
         );
       }
     }
@@ -484,6 +579,40 @@ export default function App() {
         }
         return;
       }
+
+      const currentSync = loadSyncState();
+      if (currentSync.bridgeUrl) {
+        setIsLoadingDriveCows(true);
+        try {
+          const res = await readCowsViaBridge(currentSync.bridgeUrl);
+          setDriveCows(res.records);
+          setDriveCowsLoaded(true);
+          updateSyncState((prev) => ({
+            ...prev,
+            folderWebViewLink: res.folderUrl || prev.folderWebViewLink,
+            cowsWebViewLink: res.fileUrl || prev.cowsWebViewLink,
+          }));
+          if (!silentIfMissing) {
+            showFeedback(
+              'success',
+              `Se extrajeron ${res.records.length} animales desde Google Drive.`
+            );
+          }
+        } catch (err) {
+          if (!silentIfMissing) {
+            showFeedback(
+              'error',
+              err instanceof Error
+                ? err.message
+                : 'No se pudo leer la lista de vacas desde Drive.'
+            );
+          }
+        } finally {
+          setIsLoadingDriveCows(false);
+        }
+        return;
+      }
+
       const token = getAccessToken();
       if (!token) {
         if (!silentIfMissing) {
@@ -494,7 +623,6 @@ export default function App() {
 
       setIsLoadingDriveCows(true);
       try {
-        const currentSync = loadSyncState();
         const meta = await resolveOrDiscoverDriveFile({
           accessToken: token,
           filename: COWS_EXCEL_FILENAME,
@@ -567,6 +695,40 @@ export default function App() {
         }
         return;
       }
+
+      const currentSync = loadSyncState();
+      if (currentSync.bridgeUrl) {
+        setIsLoadingDriveMilk(true);
+        try {
+          const res = await readMilkViaBridge(currentSync.bridgeUrl);
+          setDriveMilkRecords(res.records);
+          setDriveMilkLoaded(true);
+          updateSyncState((prev) => ({
+            ...prev,
+            folderWebViewLink: res.folderUrl || prev.folderWebViewLink,
+            milkWebViewLink: res.fileUrl || prev.milkWebViewLink,
+          }));
+          if (!silentIfMissing) {
+            showFeedback(
+              'success',
+              `Se cargaron ${res.records.length} registros de leche desde Google Drive.`
+            );
+          }
+        } catch (err) {
+          if (!silentIfMissing) {
+            showFeedback(
+              'error',
+              err instanceof Error
+                ? err.message
+                : 'No se pudo leer el historial de leche desde Drive.'
+            );
+          }
+        } finally {
+          setIsLoadingDriveMilk(false);
+        }
+        return;
+      }
+
       const token = getAccessToken();
       if (!token) {
         if (!silentIfMissing) {
@@ -577,7 +739,6 @@ export default function App() {
 
       setIsLoadingDriveMilk(true);
       try {
-        const currentSync = loadSyncState();
         const meta = await resolveOrDiscoverDriveFile({
           accessToken: token,
           filename: MILK_EXCEL_FILENAME,
@@ -651,6 +812,40 @@ export default function App() {
         }
         return;
       }
+
+      const currentSync = loadSyncState();
+      if (currentSync.bridgeUrl) {
+        setIsLoadingDriveExpenses(true);
+        try {
+          const res = await readExpensesViaBridge(currentSync.bridgeUrl);
+          setDriveExpenses(res.records);
+          setDriveExpensesLoaded(true);
+          updateSyncState((prev) => ({
+            ...prev,
+            folderWebViewLink: res.folderUrl || prev.folderWebViewLink,
+            expensesWebViewLink: res.fileUrl || prev.expensesWebViewLink,
+          }));
+          if (!silentIfMissing) {
+            showFeedback(
+              'success',
+              `Se cargaron ${res.records.length} gastos desde Google Drive.`
+            );
+          }
+        } catch (err) {
+          if (!silentIfMissing) {
+            showFeedback(
+              'error',
+              err instanceof Error
+                ? err.message
+                : 'No se pudo leer el archivo de gastos desde Drive.'
+            );
+          }
+        } finally {
+          setIsLoadingDriveExpenses(false);
+        }
+        return;
+      }
+
       const token = getAccessToken();
       if (!token) {
         if (!silentIfMissing) {
@@ -661,7 +856,6 @@ export default function App() {
 
       setIsLoadingDriveExpenses(true);
       try {
-        const currentSync = loadSyncState();
         const meta = await resolveOrDiscoverDriveFile({
           accessToken: token,
           filename: EXPENSES_EXCEL_FILENAME,
@@ -727,7 +921,7 @@ export default function App() {
     if (
       !isWorkerMode &&
       activeTab === 'vacas' &&
-      hasAccessToken &&
+      (hasAccessToken || Boolean(syncState.bridgeUrl)) &&
       isOnline &&
       !driveCowsLoaded &&
       !isLoadingDriveCows
@@ -742,6 +936,7 @@ export default function App() {
     isOnline,
     isWorkerMode,
     loadDriveCows,
+    syncState.bridgeUrl,
   ]);
 
   // --- Operaciones locales de Leche ---
@@ -976,6 +1171,45 @@ export default function App() {
 
   // --- Eliminación directa en Drive o en cola local ---
   const executeImmediateDriveCowDelete = async (cow: CowRecord) => {
+    const currentSync = loadSyncState();
+    if (currentSync.bridgeUrl) {
+      setIsSyncing(true);
+      try {
+        await deleteCowViaBridge(currentSync.bridgeUrl, cow);
+        const targetNorm = normalizeCowName(cow.name);
+        setLocalCowChanges((prev) => {
+          const next = prev.filter(
+            (c) => normalizeCowName(c.previousName || c.name) !== targetNorm
+          );
+          saveLocalCowChanges(next);
+          return next;
+        });
+        setDriveCows((prev) =>
+          prev.filter((c) => normalizeCowName(c.name) !== targetNorm)
+        );
+        setDriveCowsLoaded(true);
+        updateSyncState((prev) => ({
+          ...prev,
+          lastCowsSyncAt: new Date().toISOString(),
+          cowsPendingSync: loadLocalCowChanges().length > 0,
+        }));
+        showFeedback(
+          'success',
+          `Se eliminó a "${cow.name}" del registro en Google Drive.`
+        );
+      } catch (err) {
+        showFeedback(
+          'error',
+          err instanceof Error
+            ? err.message
+            : 'No se pudo eliminar el animal en Google Drive.'
+        );
+      } finally {
+        setIsSyncing(false);
+      }
+      return;
+    }
+
     const token = getAccessToken();
     if (!token) {
       setAuthPromptAction({kind: 'delete-drive-cow', item: cow});
@@ -984,7 +1218,6 @@ export default function App() {
 
     setIsSyncing(true);
     try {
-      const currentSync = loadSyncState();
       const meta = await resolveOrDiscoverDriveFile({
         accessToken: token,
         filename: COWS_EXCEL_FILENAME,
@@ -1054,6 +1287,43 @@ export default function App() {
   };
 
   const executeImmediateDriveMilkDelete = async (record: MilkRecord) => {
+    const currentSync = loadSyncState();
+    if (currentSync.bridgeUrl) {
+      setIsSyncing(true);
+      try {
+        await deleteMilkViaBridge(currentSync.bridgeUrl, record);
+        setDriveMilkRecords((prev) => {
+          const next = [...prev];
+          const idx = next.findIndex(
+            (r) =>
+              r.date === record.date &&
+              Math.abs(r.liters - record.liters) < 0.001
+          );
+          if (idx !== -1) next.splice(idx, 1);
+          return next;
+        });
+        setDriveMilkLoaded(true);
+        updateSyncState((prev) => ({
+          ...prev,
+          lastMilkSyncAt: new Date().toISOString(),
+        }));
+        showFeedback(
+          'success',
+          `Se eliminó el registro del ${record.date} en Google Drive.`
+        );
+      } catch (err) {
+        showFeedback(
+          'error',
+          err instanceof Error
+            ? err.message
+            : 'No se pudo eliminar el registro en Google Drive.'
+        );
+      } finally {
+        setIsSyncing(false);
+      }
+      return;
+    }
+
     const token = getAccessToken();
     if (!token) {
       setAuthPromptAction({kind: 'delete-drive-milk', item: record});
@@ -1062,7 +1332,6 @@ export default function App() {
 
     setIsSyncing(true);
     try {
-      const currentSync = loadSyncState();
       const meta = await resolveOrDiscoverDriveFile({
         accessToken: token,
         filename: MILK_EXCEL_FILENAME,
@@ -1127,6 +1396,44 @@ export default function App() {
 
   const executeImmediateDriveExpenseDelete = async (record: ExpenseRecord) => {
     if (isWorkerMode) return;
+    const currentSync = loadSyncState();
+    if (currentSync.bridgeUrl) {
+      setIsSyncing(true);
+      try {
+        await deleteExpenseViaBridge(currentSync.bridgeUrl, record);
+        setDriveExpenses((prev) => {
+          const next = [...prev];
+          const idx = next.findIndex(
+            (r) =>
+              r.date === record.date &&
+              r.concept.toLowerCase() === record.concept.toLowerCase() &&
+              Math.abs(r.amount - record.amount) < 0.01
+          );
+          if (idx !== -1) next.splice(idx, 1);
+          return next;
+        });
+        setDriveExpensesLoaded(true);
+        updateSyncState((prev) => ({
+          ...prev,
+          lastExpensesSyncAt: new Date().toISOString(),
+        }));
+        showFeedback(
+          'success',
+          `Se eliminó el gasto "${record.concept}" en Google Drive.`
+        );
+      } catch (err) {
+        showFeedback(
+          'error',
+          err instanceof Error
+            ? err.message
+            : 'No se pudo eliminar el gasto en Google Drive.'
+        );
+      } finally {
+        setIsSyncing(false);
+      }
+      return;
+    }
+
     const token = getAccessToken();
     if (!token) {
       setAuthPromptAction({kind: 'delete-drive-expense', item: record});
@@ -1135,7 +1442,6 @@ export default function App() {
 
     setIsSyncing(true);
     try {
-      const currentSync = loadSyncState();
       const meta = await resolveOrDiscoverDriveFile({
         accessToken: token,
         filename: EXPENSES_EXCEL_FILENAME,
@@ -1204,6 +1510,9 @@ export default function App() {
     if (!deleteIntent) return;
     const intent = deleteIntent;
     setDeleteIntent(null);
+    const hasSyncChannel = Boolean(
+      getAccessToken() || loadSyncState().bridgeUrl
+    );
 
     if (intent.kind === 'local-cow') {
       setLocalCowChanges((prev) => {
@@ -1234,7 +1543,7 @@ export default function App() {
     }
 
     if (intent.kind === 'drive-cow') {
-      if (isOnline && getAccessToken()) {
+      if (isOnline && hasSyncChannel) {
         void executeImmediateDriveCowDelete(intent.item);
       } else {
         // Sin conexión: encolamos la eliminación para aplicarla cuando sincronice con Drive
@@ -1282,7 +1591,7 @@ export default function App() {
     }
 
     if (intent.kind === 'drive-milk') {
-      if (isOnline && getAccessToken()) {
+      if (isOnline && hasSyncChannel) {
         void executeImmediateDriveMilkDelete(intent.item);
       } else {
         const now = new Date().toISOString();
@@ -1312,7 +1621,7 @@ export default function App() {
     }
 
     if (intent.kind === 'drive-expense') {
-      if (isOnline && getAccessToken()) {
+      if (isOnline && hasSyncChannel) {
         void executeImmediateDriveExpenseDelete(intent.item);
       } else {
         const now = new Date().toISOString();
@@ -1353,8 +1662,9 @@ export default function App() {
         );
         return;
       }
+      const currentSync = loadSyncState();
       const token = getAccessToken();
-      if (!token) {
+      if (!currentSync.bridgeUrl && !token) {
         setAuthPromptAction({kind: 'sync', target});
         return;
       }
@@ -1404,8 +1714,11 @@ export default function App() {
 
   const handleExecuteDriveSync = async () => {
     if (!pendingSyncTarget) return;
+    const latestSync = loadSyncState();
+    const bridgeUrl = latestSync.bridgeUrl;
     const token = getAccessToken();
-    if (!token) {
+
+    if (!bridgeUrl && !token) {
       const target = pendingSyncTarget;
       setPendingSyncTarget(null);
       setAuthPromptAction({kind: 'sync', target});
@@ -1417,6 +1730,146 @@ export default function App() {
 
     try {
       const nowISO = new Date().toISOString();
+      const syncMilk =
+        target === 'milk' || target === 'both' || target === 'all';
+      const syncCows =
+        target === 'cows' || target === 'both' || target === 'all';
+      const syncExpenses =
+        !isWorkerMode && (target === 'expenses' || target === 'all');
+
+      let skippedDuplicates: string[] = [];
+
+      // Ruta directa sin inicio de sesión en Google (Apps Script Web App)
+      if (bridgeUrl) {
+        let bridgeFolderUrl = latestSync.folderWebViewLink;
+        let bridgeMilkUrl = latestSync.milkWebViewLink;
+        let bridgeCowsUrl = latestSync.cowsWebViewLink;
+        let bridgeExpensesUrl = latestSync.expensesWebViewLink;
+
+        if (syncMilk) {
+          const pendingMilk = loadLocalMilkChanges();
+          const res = await syncMilkViaBridge(
+            bridgeUrl,
+            pendingMilk,
+            !isWorkerMode
+          );
+          if (res.folderUrl) bridgeFolderUrl = res.folderUrl;
+          if (res.fileUrl) bridgeMilkUrl = res.fileUrl;
+          clearLocalMilkChanges();
+          setLocalMilkChanges([]);
+          if (!isWorkerMode) {
+            try {
+              const refreshed = await readMilkViaBridge(bridgeUrl);
+              setDriveMilkRecords(refreshed.records);
+              setDriveMilkLoaded(true);
+            } catch {
+              setDriveMilkRecords((prev) =>
+                applyMilkChangesToDriveList(prev, pendingMilk)
+              );
+              setDriveMilkLoaded(true);
+            }
+          }
+        }
+
+        if (syncCows) {
+          const pendingCows = loadLocalCowChanges();
+          const res = await syncCowsViaBridge(
+            bridgeUrl,
+            pendingCows,
+            !isWorkerMode
+          );
+          skippedDuplicates = res.skippedDuplicates || [];
+          if (res.folderUrl) bridgeFolderUrl = res.folderUrl;
+          if (res.fileUrl) bridgeCowsUrl = res.fileUrl;
+          clearLocalCowChanges();
+          setLocalCowChanges([]);
+          if (!isWorkerMode) {
+            try {
+              const refreshed = await readCowsViaBridge(bridgeUrl);
+              setDriveCows(refreshed.records);
+              setDriveCowsLoaded(true);
+            } catch {
+              const applied = applyCowChangesToDriveList(
+                driveCows,
+                pendingCows
+              );
+              setDriveCows(applied.updatedCows);
+              setDriveCowsLoaded(true);
+            }
+          }
+        }
+
+        if (syncExpenses) {
+          const pendingExpenses = loadLocalExpenseChanges();
+          const res = await syncExpensesViaBridge(bridgeUrl, pendingExpenses);
+          if (res.folderUrl) bridgeFolderUrl = res.folderUrl;
+          if (res.fileUrl) bridgeExpensesUrl = res.fileUrl;
+          clearLocalExpenseChanges();
+          setLocalExpenseChanges([]);
+          try {
+            const refreshed = await readExpensesViaBridge(bridgeUrl);
+            setDriveExpenses(refreshed.records);
+            setDriveExpensesLoaded(true);
+          } catch {
+            setDriveExpenses((prev) =>
+              applyExpenseChangesToDriveList(prev, pendingExpenses)
+            );
+            setDriveExpensesLoaded(true);
+          }
+        }
+
+        const nextState: DriveSyncState = {
+          ...latestSync,
+          folderWebViewLink: bridgeFolderUrl,
+          milkWebViewLink: bridgeMilkUrl,
+          cowsWebViewLink: bridgeCowsUrl,
+          expensesWebViewLink: bridgeExpensesUrl,
+          ...(syncMilk
+            ? {lastMilkSyncAt: nowISO, milkPendingSync: false}
+            : {}),
+          ...(syncCows
+            ? {lastCowsSyncAt: nowISO, cowsPendingSync: false}
+            : {}),
+          ...(syncExpenses
+            ? {lastExpensesSyncAt: nowISO, expensesPendingSync: false}
+            : {}),
+        };
+        setSyncState(nextState);
+        saveSyncState(nextState);
+        setPendingSyncTarget(null);
+
+        if (skippedDuplicates.length > 0) {
+          showFeedback(
+            'info',
+            `Drive actualizado y memoria del celular limpiada. Nota: ${skippedDuplicates.join(
+              ', '
+            )} ya estaba(n) registrada(s) y no se duplicaron.`
+          );
+        } else if (target === 'milk') {
+          showFeedback(
+            'success',
+            'Registros de leche actualizados en Drive sin pedir cuenta Google y borrados del celular.'
+          );
+        } else if (target === 'cows') {
+          showFeedback(
+            'success',
+            'Registros de animales actualizados en Drive sin pedir cuenta Google y borrados del celular.'
+          );
+        } else if (target === 'expenses') {
+          showFeedback(
+            'success',
+            'Gastos actualizados en Drive sin pedir cuenta Google y borrados del celular.'
+          );
+        } else {
+          showFeedback(
+            'success',
+            'Registros actualizados en Google Drive y memoria del celular limpiada.'
+          );
+        }
+        return;
+      }
+
+      // Ruta estándar con sesión OAuth de Google Drive
       let updatedMilkResult: Awaited<
         ReturnType<typeof syncExcelToGoogleDrive>
       > | null = null;
@@ -1430,17 +1883,8 @@ export default function App() {
       let finalMilkList: MilkRecord[] | null = null;
       let finalCowsList: CowRecord[] | null = null;
       let finalExpensesList: ExpenseRecord[] | null = null;
-      let skippedDuplicates: string[] = [];
 
-      const latestSync = loadSyncState();
-      const syncMilk =
-        target === 'milk' || target === 'both' || target === 'all';
-      const syncCows =
-        target === 'cows' || target === 'both' || target === 'all';
-      const syncExpenses =
-        !isWorkerMode && (target === 'expenses' || target === 'all');
-
-      if (syncMilk) {
+      if (syncMilk && token) {
         const pendingMilk = loadLocalMilkChanges();
         const existingMilkMeta = await resolveOrDiscoverDriveFile({
           accessToken: token,
@@ -1480,7 +1924,7 @@ export default function App() {
         }
       }
 
-      if (syncCows) {
+      if (syncCows && token) {
         const pendingCows = loadLocalCowChanges();
         const existingCowsMeta = await resolveOrDiscoverDriveFile({
           accessToken: token,
@@ -1523,7 +1967,7 @@ export default function App() {
         }
       }
 
-      if (syncExpenses) {
+      if (syncExpenses && token) {
         const pendingExpenses = loadLocalExpenseChanges();
         const existingExpensesMeta = await resolveOrDiscoverDriveFile({
           accessToken: token,
@@ -1870,6 +2314,7 @@ export default function App() {
   const handleCopyFarmInviteLink = async () => {
     const params = new URLSearchParams();
     params.set('mode', 'worker');
+    if (syncState.bridgeUrl) params.set('bridgeUrl', syncState.bridgeUrl);
     if (syncState.milkFileId) params.set('milkId', syncState.milkFileId);
     if (syncState.cowsFileId) params.set('cowsId', syncState.cowsFileId);
     const inviteUrl = `${window.location.origin}/?${params.toString()}`;
@@ -1878,7 +2323,9 @@ export default function App() {
       await navigator.clipboard.writeText(inviteUrl);
       showFeedback(
         'success',
-        'Enlace de Trabajador copiado. Solo vincula leche y animales (sin gastos ni acceso a descargar Drive).'
+        syncState.bridgeUrl
+          ? 'Enlace de Trabajador copiado. Podrá guardar y subir leche o vacas directo a Drive sin iniciar sesión en Google.'
+          : 'Enlace de Trabajador copiado. Solo vincula leche y animales (sin gastos ni acceso a descargar Drive).'
       );
     } catch {
       showFeedback('info', `Copia este enlace para el trabajador: ${inviteUrl}`);
@@ -2113,6 +2560,8 @@ export default function App() {
 
   const deleteCopy = (() => {
     if (!deleteIntent) return null;
+    const canSyncNow =
+      isOnline && (hasAccessToken || Boolean(syncState.bridgeUrl));
     if (deleteIntent.kind === 'local-cow') {
       return {
         title: `¿Quitar pendiente "${deleteIntent.item.name}"?`,
@@ -2137,29 +2586,26 @@ export default function App() {
     if (deleteIntent.kind === 'drive-cow') {
       return {
         title: `¿Eliminar a "${deleteIntent.item.name}"?`,
-        description:
-          isOnline && hasAccessToken
-            ? 'Este animal se eliminará del archivo Excel en Google Drive.'
-            : 'La eliminación quedará guardada en el celular para aplicarse en Drive cuando te conectes.',
+        description: canSyncNow
+          ? 'Este animal se eliminará del archivo en Google Drive.'
+          : 'La eliminación quedará guardada en el celular para aplicarse en Drive cuando te conectes.',
       };
     }
     if (deleteIntent.kind === 'drive-expense') {
       return {
         title: `¿Eliminar gasto "${deleteIntent.item.concept}" de Drive?`,
-        description:
-          isOnline && hasAccessToken
-            ? `Se eliminará el gasto de $${deleteIntent.item.amount.toLocaleString(
-                'es-CO'
-              )} del ${deleteIntent.item.date} en Google Drive.`
-            : 'La eliminación quedará guardada en el celular para aplicarse en Drive cuando te conectes.',
+        description: canSyncNow
+          ? `Se eliminará el gasto de $${deleteIntent.item.amount.toLocaleString(
+              'es-CO'
+            )} del ${deleteIntent.item.date} en Google Drive.`
+          : 'La eliminación quedará guardada en el celular para aplicarse en Drive cuando te conectes.',
       };
     }
     return {
       title: '¿Eliminar registro de leche de Drive?',
-      description:
-        isOnline && hasAccessToken
-          ? `Se eliminará el registro de ${deleteIntent.item.liters} L del ${deleteIntent.item.date} en el archivo Excel de Google Drive.`
-          : 'La eliminación quedará guardada en el celular para aplicarse en Drive cuando te conectes.',
+      description: canSyncNow
+        ? `Se eliminará el registro de ${deleteIntent.item.liters} L del ${deleteIntent.item.date} en Google Drive.`
+        : 'La eliminación quedará guardada en el celular para aplicarse en Drive cuando te conectes.',
     };
   })();
 
@@ -2245,7 +2691,8 @@ export default function App() {
               <span>{isWorkerMode ? 'Trabajador' : 'Propietario'}</span>
             </button>
             {isWorkerMode ? (
-              !hasAccessToken && (
+              !hasAccessToken &&
+              !syncState.bridgeUrl && (
                 <button
                   type="button"
                   onClick={() => void handleGoogleLogin()}
@@ -2261,13 +2708,19 @@ export default function App() {
                 type="button"
                 onClick={() => setActiveTab('drive')}
                 className={`inline-flex min-h-[40px] items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                  hasAccessToken
+                  hasAccessToken || Boolean(syncState.bridgeUrl)
                     ? 'border border-[#D4DBD0] bg-[#F7F8F5] text-[#1B4332] hover:bg-[#EEF2EB]'
                     : 'bg-[#1B4332] text-white hover:bg-[#143325]'
                 }`}
               >
                 <CloudUpload className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>{hasAccessToken ? 'Drive conectado' : 'Conectar Drive'}</span>
+                <span>
+                  {syncState.bridgeUrl
+                    ? 'Drive directo'
+                    : hasAccessToken
+                      ? 'Drive conectado'
+                      : 'Conectar Drive'}
+                </span>
               </button>
             )}
           </div>
@@ -2416,7 +2869,7 @@ export default function App() {
             syncState={syncState}
             isOnline={isOnline}
             isSyncing={isSyncing}
-            hasAccessToken={hasAccessToken}
+            hasAccessToken={hasAccessToken || Boolean(syncState.bridgeUrl)}
             isWorkerMode={isWorkerMode}
             cowToEdit={cowToEdit}
             onSaveLocal={handleSaveCowLocalOnly}
@@ -2462,6 +2915,7 @@ export default function App() {
             isLoggingIn={isLoggingIn}
             isOnline={isOnline}
             isSyncing={isSyncing}
+            isTestingBridge={isTestingBridge}
             isDiscovering={isDiscovering}
             isManagingAccess={isManagingAccess}
             milkRecords={localMilkChanges}
@@ -2472,6 +2926,9 @@ export default function App() {
             canManageSharing={canManageSharing}
             onGoogleLogin={() => void handleGoogleLogin()}
             onGoogleLogout={() => void handleGoogleLogout()}
+            onSaveBridgeUrl={(url) => void handleSaveBridgeUrl(url)}
+            onClearBridgeUrl={handleClearBridgeUrl}
+            onCopyBridgeScript={() => void handleCopyBridgeScript()}
             onRequestSync={initiateDriveSync}
             onRequestImport={(target) => {
               if (target === 'milk') void loadDriveMilk(false);
@@ -2583,7 +3040,7 @@ export default function App() {
           driveLoaded={driveCowsLoaded}
           isLoading={isLoadingDriveCows}
           isOnline={isOnline}
-          hasAccessToken={hasAccessToken}
+          hasAccessToken={hasAccessToken || Boolean(syncState.bridgeUrl)}
           isLoggingIn={isLoggingIn}
           lastSyncAt={syncState.lastCowsSyncAt}
           onClose={() => setShowCowsDirectory(false)}
@@ -2671,9 +3128,9 @@ export default function App() {
                   Conecta tu cuenta de Google
                 </h3>
                 <p className="mt-1.5 text-sm leading-relaxed text-[#526056]">
-                  Inicia sesión con tu cuenta de Google autorizada para
-                  consultar o actualizar los archivos Excel de la finca en
-                  Drive.
+                  {isWorkerMode
+                    ? 'Para subir sin iniciar sesión con cuenta de Google, pídele al propietario que active el enlace directo en la pestaña Google Drive y te envíe tu enlace de trabajador.'
+                    : 'Inicia sesión con tu cuenta de Google o activa abajo el enlace directo para que nadie tenga que volver a iniciar sesión.'}
                 </p>
               </div>
               <button
@@ -2691,6 +3148,18 @@ export default function App() {
                 onClick={() => void handleGoogleLogin(authPromptAction)}
                 loading={isLoggingIn}
               />
+              {!isWorkerMode && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthPromptAction(null);
+                    setActiveTab('drive');
+                  }}
+                  className="h-11 rounded-xl border border-[#1B4332] bg-white text-sm font-semibold text-[#1B4332] hover:bg-[#E9F2EC]"
+                >
+                  Configurar conexión sin cuenta Google
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setAuthPromptAction(null)}

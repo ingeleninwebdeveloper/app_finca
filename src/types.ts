@@ -80,6 +80,7 @@ export interface LocalExpenseChange {
 }
 
 export interface DriveSyncState {
+  bridgeUrl?: string;
   folderId?: string;
   folderWebViewLink?: string;
   milkFileId?: string;

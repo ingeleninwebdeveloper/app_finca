@@ -3,6 +3,7 @@ import type {User} from 'firebase/auth';
 import {
   CloudDownload,
   CloudUpload,
+  Code2,
   Copy,
   Download,
   ExternalLink,
@@ -15,6 +16,7 @@ import {
   RefreshCw,
   Search,
   Trash2,
+  Unlink,
   UserPlus,
   Wifi,
   WifiOff,
@@ -41,6 +43,7 @@ interface DriveSyncSectionProps {
   isLoggingIn: boolean;
   isOnline: boolean;
   isSyncing: boolean;
+  isTestingBridge: boolean;
   isDiscovering: boolean;
   isManagingAccess: boolean;
   milkRecords: MilkRecord[];
@@ -51,6 +54,9 @@ interface DriveSyncSectionProps {
   canManageSharing: boolean;
   onGoogleLogin: () => void;
   onGoogleLogout: () => void;
+  onSaveBridgeUrl: (url: string) => void;
+  onClearBridgeUrl: () => void;
+  onCopyBridgeScript: () => void;
   onRequestSync: (target: SyncTarget) => void;
   onRequestImport: (target: SyncTarget) => void;
   onDiscoverSharedFiles: () => void;
@@ -72,6 +78,7 @@ export const DriveSyncSection: React.FC<DriveSyncSectionProps> = ({
   isLoggingIn,
   isOnline,
   isSyncing,
+  isTestingBridge,
   isDiscovering,
   isManagingAccess,
   milkRecords,
@@ -82,6 +89,9 @@ export const DriveSyncSection: React.FC<DriveSyncSectionProps> = ({
   canManageSharing,
   onGoogleLogin,
   onGoogleLogout,
+  onSaveBridgeUrl,
+  onClearBridgeUrl,
+  onCopyBridgeScript,
   onRequestSync,
   onRequestImport,
   onDiscoverSharedFiles,
@@ -101,8 +111,13 @@ export const DriveSyncSection: React.FC<DriveSyncSectionProps> = ({
   const [manualMilkInput, setManualMilkInput] = useState('');
   const [manualCowsInput, setManualCowsInput] = useState('');
   const [showManualLink, setShowManualLink] = useState(false);
+  const [bridgeInput, setBridgeInput] = useState(syncState.bridgeUrl || '');
+  const [showBridgeGuide, setShowBridgeGuide] = useState(
+    !syncState.bridgeUrl
+  );
 
   const hasLinkedFiles = Boolean(syncState.milkFileId || syncState.cowsFileId);
+  const hasBridge = Boolean(syncState.bridgeUrl);
   const anyoneCanWrite = permissions.some(
     (p) => p.type === 'anyone' && (p.role === 'writer' || p.role === 'owner')
   );
@@ -128,8 +143,135 @@ export const DriveSyncSection: React.FC<DriveSyncSectionProps> = ({
     setShowManualLink(false);
   };
 
+  const handleBridgeSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    onSaveBridgeUrl(bridgeInput);
+  };
+
   return (
     <div className="space-y-6">
+      {/* Conexión directa sin pedir cuenta de Google al usuario o trabajador */}
+      <section className="rounded-2xl border border-[#B7D7C2] bg-white p-5 sm:p-6">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+          <div>
+            <p className="text-xs font-bold uppercase tracking-wider text-[#1B4332]">
+              {hasBridge
+                ? 'Conexión directa activa · Sin pedir cuenta de Google'
+                : 'Recomendado · Evita pedir autorización de Google'}
+            </p>
+            <h2 className="mt-1 text-xl font-bold text-[#18221B]">
+              Subir a Drive sin iniciar sesión en cada celular
+            </h2>
+            <p className="mt-1 max-w-2xl text-sm text-[#526056]">
+              Conecta una sola vez un puente de Google Apps Script en tu propia
+              cuenta. Así el trabajador (y tú) pueden guardar y actualizar los
+              registros en tu Drive sin que Google pida autorización ni inicio de
+              sesión.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setShowBridgeGuide((prev) => !prev)}
+            className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl border border-[#D4DBD0] bg-[#F7F8F5] px-3.5 py-2 text-xs font-semibold text-[#18221B] hover:bg-[#EEF2EB] whitespace-nowrap"
+          >
+            <Code2 className="h-4 w-4 text-[#1B4332]" aria-hidden="true" />
+            <span>
+              {showBridgeGuide ? 'Ocultar instrucciones' : 'Ver cómo activarlo'}
+            </span>
+          </button>
+        </div>
+
+        {showBridgeGuide && (
+          <div className="mt-4 space-y-3 rounded-xl border border-[#E2E6DF] bg-[#F7F8F5] p-4 text-sm text-[#2A362D]">
+            <ol className="list-decimal space-y-1.5 pl-5 text-xs sm:text-sm">
+              <li>
+                Abre{' '}
+                <a
+                  href="https://script.google.com"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-semibold text-[#1B4332] underline"
+                >
+                  script.google.com
+                </a>{' '}
+                con tu cuenta de Google y haz clic en <strong>Nuevo proyecto</strong>.
+              </li>
+              <li>
+                Borra todo el texto que aparece, copia el código con el botón de
+                abajo y pégalo en el editor.
+              </li>
+              <li>
+                Haz clic en <strong>Implementar → Nueva implementación</strong>,
+                elige tipo <strong>Aplicación web</strong>, en{' '}
+                <em>Ejecutar como</em> selecciona <strong>Yo</strong> y en{' '}
+                <em>Quién tiene acceso</em> elige{' '}
+                <strong>Cualquier persona</strong>.
+              </li>
+              <li>
+                Autoriza esa única vez en tu cuenta, copia el enlace que termina
+                en <code>/exec</code> y pégalo aquí abajo.
+              </li>
+            </ol>
+
+            <button
+              type="button"
+              onClick={onCopyBridgeScript}
+              className="inline-flex h-11 items-center gap-2 rounded-xl border border-[#1B4332] bg-white px-4 text-xs font-semibold text-[#1B4332] hover:bg-[#E9F2EC]"
+            >
+              <Copy className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>Copiar código de Google Apps Script</span>
+            </button>
+          </div>
+        )}
+
+        <form onSubmit={handleBridgeSubmit} className="mt-4 space-y-2.5">
+          <label
+            htmlFor="apps-script-bridge-url"
+            className="block text-sm font-semibold text-[#18221B]"
+          >
+            Enlace de la aplicación web de Google Apps Script
+          </label>
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <input
+              id="apps-script-bridge-url"
+              type="url"
+              placeholder="https://script.google.com/macros/s/.../exec"
+              value={bridgeInput}
+              onChange={(e) => setBridgeInput(e.target.value)}
+              className="h-12 flex-1 rounded-xl border border-[#CED6CA] bg-[#FBFDF9] px-4 text-sm text-[#18221B] placeholder:text-[#849287] focus:border-[#1B4332] focus:bg-white focus:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={!isOnline || isTestingBridge}
+              className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-[#1B4332] px-5 text-sm font-semibold text-white hover:bg-[#143325] disabled:opacity-50 whitespace-nowrap"
+            >
+              <CloudUpload className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>
+                {isTestingBridge
+                  ? 'Verificando...'
+                  : hasBridge
+                    ? 'Actualizar enlace'
+                    : 'Activar enlace directo'}
+              </span>
+            </button>
+            {hasBridge && (
+              <button
+                type="button"
+                onClick={() => {
+                  setBridgeInput('');
+                  onClearBridgeUrl();
+                }}
+                className="inline-flex h-12 items-center justify-center gap-1.5 rounded-xl border border-[#D4DBD0] bg-[#F7F8F5] px-4 text-xs font-semibold text-[#3A473D] hover:bg-[#EEF2EB] whitespace-nowrap"
+              >
+                <Unlink className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>Desconectar</span>
+              </button>
+            )}
+          </div>
+        </form>
+      </section>
+
       {/* Estado de conexión y cuenta de Google */}
       <section className="rounded-2xl border border-[#E2E6DF] bg-white p-5 sm:p-6">
         <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
@@ -333,7 +475,7 @@ export const DriveSyncSection: React.FC<DriveSyncSectionProps> = ({
                 <span>Descargar</span>
               </button>
             </div>
-            {syncState.milkFileId && (
+            {(syncState.milkFileId || hasBridge) && (
               <button
                 type="button"
                 onClick={() => onRequestImport('milk')}
@@ -441,7 +583,7 @@ export const DriveSyncSection: React.FC<DriveSyncSectionProps> = ({
                 <span>Descargar</span>
               </button>
             </div>
-            {syncState.cowsFileId && (
+            {(syncState.cowsFileId || hasBridge) && (
               <button
                 type="button"
                 onClick={() => onRequestImport('cows')}
@@ -541,7 +683,7 @@ export const DriveSyncSection: React.FC<DriveSyncSectionProps> = ({
                 <span>Descargar</span>
               </button>
             </div>
-            {syncState.expensesFileId && (
+            {(syncState.expensesFileId || hasBridge) && (
               <button
                 type="button"
                 onClick={() => onRequestImport('expenses')}
@@ -586,11 +728,26 @@ export const DriveSyncSection: React.FC<DriveSyncSectionProps> = ({
             )}
           </div>
 
-          {!hasLinkedFiles ? (
+          {!hasLinkedFiles && !hasBridge ? (
             <div className="mt-5 rounded-xl border border-[#E2E6DF] bg-[#F7F8F5] p-4 text-sm text-[#3A473D]">
-              Primero crea o actualiza al menos uno de los archivos Excel en
-              Google Drive usando <strong>Guardar y actualizar</strong>. Luego
-              podrás autorizar a tus trabajadores aquí mismo.
+              Activa el enlace directo arriba o crea al menos uno de los archivos
+              Excel en Google Drive usando <strong>Guardar y actualizar</strong>.
+              Luego podrás copiar el enlace para tus trabajadores aquí mismo.
+            </div>
+          ) : !hasLinkedFiles && hasBridge ? (
+            <div className="mt-5 space-y-3">
+              <p className="rounded-xl border border-[#B7D7C2] bg-[#E9F2EC] p-3.5 text-xs font-medium text-[#143325]">
+                Con el enlace directo activo, el trabajador no necesita cuenta ni
+                autorización de Google. Solo envíale este enlace:
+              </p>
+              <button
+                type="button"
+                onClick={onCopyFarmInviteLink}
+                className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-[#1B4332] bg-white px-4 text-xs font-semibold text-[#1B4332] hover:bg-[#E9F2EC] whitespace-nowrap"
+              >
+                <Copy className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>Copiar enlace para el trabajador</span>
+              </button>
             </div>
           ) : (
             <div className="mt-5 space-y-5">
