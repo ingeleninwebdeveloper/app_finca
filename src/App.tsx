@@ -2746,7 +2746,7 @@ export default function App() {
           <div className="relative flex flex-col gap-5 p-5 text-white sm:p-7 lg:flex-row lg:items-end lg:justify-between">
             <div className="max-w-xl">
               <h1 className="text-balance text-2xl font-bold tracking-tight sm:text-3xl">
-                Control de hato y leche diaria
+                Control Finca El Retiro
               </h1>
               <p className="mt-1.5 text-sm leading-relaxed text-[#E2ECE5]">
                 {isWorkerMode
