@@ -1,7 +1,7 @@
 
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
-  "name": "finca-el-retiro",
+  "name": "app-finca",
   "compatibility_date": "2026-12-08",
   "assets": {
     "directory": "./dist",
