@@ -22,6 +22,7 @@ import {
   WifiOff,
 } from 'lucide-react';
 import type {
+  CalfRecord,
   CowRecord,
   DriveSyncState,
   LocalExpenseChange,
@@ -30,6 +31,7 @@ import type {
 } from '../types';
 import {formatDateTimeSpanish} from '../lib/dates';
 import {
+  CALVES_EXCEL_FILENAME,
   COWS_EXCEL_FILENAME,
   type DrivePermission,
   EXPENSES_EXCEL_FILENAME,
@@ -48,6 +50,7 @@ interface DriveSyncSectionProps {
   isManagingAccess: boolean;
   milkRecords: MilkRecord[];
   cows: CowRecord[];
+  calves: CalfRecord[];
   expenses: LocalExpenseChange[];
   syncState: DriveSyncState;
   permissions: DrivePermission[];
@@ -69,6 +72,7 @@ interface DriveSyncSectionProps {
   onOpenCowsDirectory: () => void;
   onDownloadMilkExcel: () => void;
   onDownloadCowsExcel: () => void;
+  onDownloadCalvesExcel: () => void;
   onDownloadExpensesExcel: () => void;
 }
 
@@ -83,6 +87,7 @@ export const DriveSyncSection: React.FC<DriveSyncSectionProps> = ({
   isManagingAccess,
   milkRecords,
   cows,
+  calves,
   expenses,
   syncState,
   permissions,
@@ -104,6 +109,7 @@ export const DriveSyncSection: React.FC<DriveSyncSectionProps> = ({
   onOpenCowsDirectory,
   onDownloadMilkExcel,
   onDownloadCowsExcel,
+  onDownloadCalvesExcel,
   onDownloadExpensesExcel,
 }) => {
   const [workerEmail, setWorkerEmail] = useState('');
@@ -351,9 +357,10 @@ export const DriveSyncSection: React.FC<DriveSyncSectionProps> = ({
               <p className="text-xs text-[#526056]">
                 {syncState.milkFileId &&
                 syncState.cowsFileId &&
+                syncState.calvesFileId &&
                 syncState.expensesFileId
-                  ? 'Los tres archivos Excel (leche, vacas y gastos) están en tu carpeta "Finca El Retiro" en Google Drive.'
-                  : 'Los archivos de leche, vacas y gastos se crean dentro de la carpeta "Finca El Retiro" al sincronizar por primera vez.'}
+                  ? 'Los archivos (leche, vacas, crías y gastos) están en tu carpeta "Finca El Retiro" en Google Drive.'
+                  : 'Los archivos de leche, vacas, crías y gastos se crean dentro de la carpeta "Finca El Retiro" al sincronizar.'}
               </p>
             </div>
           </div>
@@ -372,6 +379,7 @@ export const DriveSyncSection: React.FC<DriveSyncSectionProps> = ({
             )}
             {(!syncState.milkFileId ||
               !syncState.cowsFileId ||
+              !syncState.calvesFileId ||
               !syncState.expensesFileId) && (
               <button
                 type="button"
@@ -387,8 +395,8 @@ export const DriveSyncSection: React.FC<DriveSyncSectionProps> = ({
         </div>
       </section>
 
-      {/* Tarjetas de los tres archivos Excel */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+      {/* Tarjetas de los archivos en Drive */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         {/* Archivo de Leche */}
         <article className="flex flex-col justify-between rounded-2xl border border-[#E2E6DF] bg-white p-5 sm:p-6">
           <div>
@@ -587,6 +595,104 @@ export const DriveSyncSection: React.FC<DriveSyncSectionProps> = ({
               <button
                 type="button"
                 onClick={() => onRequestImport('cows')}
+                disabled={!isOnline || isSyncing}
+                className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-[#D4DBD0] bg-[#F7F8F5] px-4 text-xs font-semibold text-[#2A362D] transition-colors hover:bg-[#EEF2EB] disabled:opacity-50 whitespace-nowrap"
+              >
+                <CloudDownload className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>Traer datos actuales desde Drive</span>
+              </button>
+            )}
+          </div>
+        </article>
+
+        {/* Archivo de Crías */}
+        <article className="flex flex-col justify-between rounded-2xl border border-[#E2E6DF] bg-white p-5 sm:p-6">
+          <div>
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#E9F2EC] text-[#1B4332]">
+                <FileSpreadsheet className="h-5 w-5" aria-hidden="true" />
+              </div>
+              {syncState.calvesWebViewLink && (
+                <a
+                  href={syncState.calvesWebViewLink}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[#D4DBD0] px-3 py-1.5 text-xs font-semibold text-[#1B4332] hover:bg-[#F7F8F5] whitespace-nowrap"
+                >
+                  <span>Abrir en Drive</span>
+                  <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                </a>
+              )}
+            </div>
+
+            <h3 className="mt-4 text-lg font-bold text-[#18221B]">
+              {CALVES_EXCEL_FILENAME}
+            </h3>
+            <p className="mt-1 text-sm text-[#526056]">
+              Columnas: <strong>Nombre de la Cría</strong>,{' '}
+              <strong>Fecha de Nacimiento</strong> y <strong>Madre</strong>.
+            </p>
+
+            <div className="mt-4 space-y-1 border-t border-[#EEF2EB] pt-4 text-sm text-[#3A473D]">
+              <p>
+                Pendientes en el celular:{' '}
+                <strong className="font-mono-tabular">{calves.length}</strong>
+              </p>
+              <p>
+                Archivo en Drive:{' '}
+                <span className="font-medium">
+                  {syncState.calvesFileId
+                    ? syncState.calvesOwnerEmail
+                      ? `Vinculado (${syncState.calvesOwnerEmail})`
+                      : 'Vinculado'
+                    : 'Se creará al actualizar'}
+                </span>
+              </p>
+              <p>
+                Última actualización en Drive:{' '}
+                <span className="font-medium">
+                  {formatDateTimeSpanish(syncState.lastCalvesSyncAt)}
+                </span>
+              </p>
+              <p
+                className={
+                  syncState.calvesPendingSync || calves.length > 0
+                    ? 'font-semibold text-amber-800'
+                    : 'text-[#2D6A4F]'
+                }
+              >
+                {syncState.calvesPendingSync || calves.length > 0
+                  ? 'Hay crías pendientes por subir y limpiar del celular'
+                  : 'Memoria del celular limpia'}
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-6 flex flex-col gap-2">
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <button
+                type="button"
+                onClick={() => onRequestSync('calves')}
+                disabled={!isOnline || isSyncing}
+                className="inline-flex h-12 flex-1 items-center justify-center gap-2 rounded-xl bg-[#1B4332] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#143325] disabled:opacity-50 whitespace-nowrap"
+              >
+                <CloudUpload className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>Actualizar crías</span>
+              </button>
+              <button
+                type="button"
+                onClick={onDownloadCalvesExcel}
+                disabled={calves.length === 0}
+                className="inline-flex h-12 items-center justify-center gap-2 rounded-xl border border-[#D4DBD0] bg-white px-4 text-sm font-semibold text-[#18221B] transition-colors hover:bg-[#F7F8F5] disabled:opacity-50 whitespace-nowrap"
+              >
+                <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>Descargar</span>
+              </button>
+            </div>
+            {(syncState.calvesFileId || hasBridge) && (
+              <button
+                type="button"
+                onClick={() => onRequestImport('calves')}
                 disabled={!isOnline || isSyncing}
                 className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-[#D4DBD0] bg-[#F7F8F5] px-4 text-xs font-semibold text-[#2A362D] transition-colors hover:bg-[#EEF2EB] disabled:opacity-50 whitespace-nowrap"
               >

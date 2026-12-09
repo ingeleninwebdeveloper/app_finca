@@ -16,6 +16,26 @@ export interface LocalCowChange {
   updatedAt: string;
 }
 
+export interface CalfRecord {
+  id: string;
+  name: string;
+  birthDate: string; // YYYY-MM-DD
+  motherName?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface LocalCalfChange {
+  id: string;
+  action: 'upsert' | 'delete';
+  name: string;
+  previousName?: string;
+  birthDate: string; // YYYY-MM-DD
+  motherName?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface MilkRecord {
   id: string;
   date: string; // YYYY-MM-DD
@@ -42,7 +62,7 @@ export type ExpenseCategory =
   | 'Vacunas'
   | 'Concentrado'
   | 'Vitaminizada'
-  | 'Viaje'
+  | 'Transporte'
   | 'Compra de animales'
   | 'Sal'
   | 'Otra';
@@ -52,7 +72,7 @@ export const EXPENSE_CATEGORIES: ExpenseCategory[] = [
   'Vacunas',
   'Concentrado',
   'Vitaminizada',
-  'Viaje',
+  'Transporte',
   'Compra de animales',
   'Sal',
   'Otra',
@@ -91,14 +111,19 @@ export interface DriveSyncState {
   cowsFileId?: string;
   cowsWebViewLink?: string;
   cowsOwnerEmail?: string;
+  calvesFileId?: string;
+  calvesWebViewLink?: string;
+  calvesOwnerEmail?: string;
   expensesFileId?: string;
   expensesWebViewLink?: string;
   expensesOwnerEmail?: string;
   lastMilkSyncAt?: string;
   lastCowsSyncAt?: string;
+  lastCalvesSyncAt?: string;
   lastExpensesSyncAt?: string;
   milkPendingSync: boolean;
   cowsPendingSync: boolean;
+  calvesPendingSync: boolean;
   expensesPendingSync: boolean;
 }
 
@@ -106,4 +131,10 @@ export type UserRole = 'owner' | 'worker';
 
 export type ActiveTab = 'leche' | 'vacas' | 'gastos' | 'drive';
 
-export type SyncTarget = 'milk' | 'cows' | 'expenses' | 'both' | 'all';
+export type SyncTarget =
+  | 'milk'
+  | 'cows'
+  | 'calves'
+  | 'expenses'
+  | 'both'
+  | 'all';

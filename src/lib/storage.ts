@@ -1,5 +1,6 @@
 import type {
   DriveSyncState,
+  LocalCalfChange,
   LocalCowChange,
   LocalExpenseChange,
   LocalMilkChange,
@@ -7,6 +8,7 @@ import type {
 } from '../types';
 
 const COWS_KEY = 'finca_el_retiro_cows_v1';
+const CALVES_KEY = 'finca_el_retiro_calves_v1';
 const MILK_KEY = 'finca_el_retiro_milk_v1';
 const EXPENSES_KEY = 'finca_el_retiro_expenses_v1';
 const SYNC_KEY = 'finca_el_retiro_sync_v1';
@@ -17,6 +19,7 @@ export const OWNER_ACCESS_CODE = '2483193';
 const DEFAULT_SYNC_STATE: DriveSyncState = {
   milkPendingSync: false,
   cowsPendingSync: false,
+  calvesPendingSync: false,
   expensesPendingSync: false,
 };
 
@@ -52,6 +55,33 @@ export function saveLocalCowChanges(changes: LocalCowChange[]): void {
 
 export function clearLocalCowChanges(): void {
   localStorage.removeItem(COWS_KEY);
+}
+
+export function loadLocalCalfChanges(): LocalCalfChange[] {
+  try {
+    const raw = localStorage.getItem(CALVES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.map((item) => ({
+      ...item,
+      action: item.action === 'delete' ? 'delete' : 'upsert',
+    }));
+  } catch {
+    return [];
+  }
+}
+
+export function saveLocalCalfChanges(changes: LocalCalfChange[]): void {
+  if (changes.length === 0) {
+    localStorage.removeItem(CALVES_KEY);
+    return;
+  }
+  localStorage.setItem(CALVES_KEY, JSON.stringify(changes));
+}
+
+export function clearLocalCalfChanges(): void {
+  localStorage.removeItem(CALVES_KEY);
 }
 
 export function loadLocalMilkChanges(): LocalMilkChange[] {

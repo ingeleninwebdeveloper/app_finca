@@ -1,5 +1,6 @@
 import * as XLSX from 'xlsx';
 import {
+  type CalfRecord,
   type CowRecord,
   EXPENSE_CATEGORIES,
   type ExpenseCategory,
@@ -79,6 +80,36 @@ export function buildCowsWorkbookBlob(cows: CowRecord[]): Blob {
 
   const workbook = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(workbook, worksheet, 'Registro de Vacas');
+
+  const arrayBuffer = XLSX.write(workbook, {
+    bookType: 'xlsx',
+    type: 'array',
+  }) as ArrayBuffer;
+
+  return new Blob([arrayBuffer], {type: EXCEL_MIME});
+}
+
+export function buildCalvesWorkbookBlob(calves: CalfRecord[]): Blob {
+  const sorted = [...calves].sort((a, b) => {
+    const birthCompare = b.birthDate.localeCompare(a.birthDate);
+    if (birthCompare !== 0) return birthCompare;
+    return a.name.localeCompare(b.name, 'es', {sensitivity: 'base'});
+  });
+
+  const rows: Array<Array<string>> = [
+    ['Nombre de la Cría', 'Fecha de Nacimiento', 'Madre'],
+    ...sorted.map((calf) => [
+      calf.name,
+      calf.birthDate,
+      calf.motherName || '',
+    ]),
+  ];
+
+  const worksheet = XLSX.utils.aoa_to_sheet(rows);
+  worksheet['!cols'] = [{wch: 28}, {wch: 22}, {wch: 24}];
+
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, worksheet, 'Registro de Crías');
 
   const arrayBuffer = XLSX.write(workbook, {
     bookType: 'xlsx',
@@ -196,6 +227,50 @@ export function parseCowsWorkbookBuffer(buffer: ArrayBuffer): CowRecord[] {
       id: createRecordId(),
       name: rawName,
       lastCalvingDate: isoDate, // Puede ser '' cuando no se registró fecha de parto
+      createdAt: now,
+      updatedAt: now,
+    });
+  }
+
+  return parsed;
+}
+
+export function parseCalvesWorkbookBuffer(buffer: ArrayBuffer): CalfRecord[] {
+  const workbook = XLSX.read(buffer, {type: 'array', cellDates: true});
+  const firstSheetName = workbook.SheetNames[0];
+  if (!firstSheetName) return [];
+  const sheet = workbook.Sheets[firstSheetName];
+  const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
+    header: 1,
+    defval: '',
+  });
+
+  const now = new Date().toISOString();
+  const parsed: CalfRecord[] = [];
+
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    if (!Array.isArray(row) || row.length < 2) continue;
+    const rawName = String(row[0] ?? '').trim();
+    const rawBirthDate = row[1];
+    const rawMother = String(row[2] ?? '').trim();
+
+    if (
+      i === 0 &&
+      rawName.toLowerCase().includes('nombre') &&
+      String(rawBirthDate ?? '').toLowerCase().includes('nacimiento')
+    ) {
+      continue;
+    }
+
+    const isoDate = normalizeExcelDate(rawBirthDate);
+    if (!rawName || !isoDate) continue;
+
+    parsed.push({
+      id: createRecordId(),
+      name: rawName,
+      birthDate: isoDate,
+      motherName: rawMother || undefined,
       createdAt: now,
       updatedAt: now,
     });

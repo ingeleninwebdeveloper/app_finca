@@ -1,7 +1,9 @@
 import type {
+  CalfRecord,
   CowRecord,
   ExpenseCategory,
   ExpenseRecord,
+  LocalCalfChange,
   LocalCowChange,
   LocalExpenseChange,
   LocalMilkChange,
@@ -17,6 +19,7 @@ export const APPS_SCRIPT_TEMPLATE = `// Código para Google Apps Script — Finc
 var FOLDER_NAME = 'Finca El Retiro';
 var MILK_SHEET_NAME = 'Finca_El_Retiro_Leche';
 var COWS_SHEET_NAME = 'Finca_El_Retiro_Vacas';
+var CALVES_SHEET_NAME = 'Finca_El_Retiro_Crias';
 var EXPENSES_SHEET_NAME = 'Finca_El_Retiro_Gastos';
 var OWNER_CODE = '${OWNER_ACCESS_CODE}';
 
@@ -84,12 +87,14 @@ function doPost(e) {
     if (action === 'ping') {
       var milkInfo = getOrCreateSheet(folder, MILK_SHEET_NAME, ['Fecha', 'Litros de Leche']);
       var cowsInfo = getOrCreateSheet(folder, COWS_SHEET_NAME, ['Nombre de la Vaca', 'Última Fecha de Parto']);
+      var calvesInfo = getOrCreateSheet(folder, CALVES_SHEET_NAME, ['Nombre de la Cría', 'Fecha de Nacimiento', 'Madre']);
       var expInfo = getOrCreateSheet(folder, EXPENSES_SHEET_NAME, ['Fecha', 'Gasto', 'Valor ($)']);
       return jsonOut({
         ok: true,
         folderUrl: folder.getUrl(),
         milkUrl: milkInfo.ss.getUrl(),
         cowsUrl: cowsInfo.ss.getUrl(),
+        calvesUrl: calvesInfo.ss.getUrl(),
         expensesUrl: expInfo.ss.getUrl()
       });
     }
@@ -178,6 +183,69 @@ function doPost(e) {
       return jsonOut({ ok: true, skippedDuplicates: skippedDuplicates, fileUrl: cowsRes.ss.getUrl(), folderUrl: folder.getUrl() });
     }
 
+    if (action === 'sync_calves') {
+      var calvesRes = getOrCreateSheet(folder, CALVES_SHEET_NAME, ['Nombre de la Cría', 'Fecha de Nacimiento', 'Madre']);
+      var kSheet = calvesRes.sheet;
+      var kChanges = payload.changes || [];
+      var skippedCalfDuplicates = [];
+      for (var kc = 0; kc < kChanges.length; kc++) {
+        var kch = kChanges[kc];
+        var kRows = kSheet.getDataRange().getValues();
+        if (kch.action === 'delete') {
+          if (!isOwner) continue;
+          var kDelNorm = normalizeText(kch.name);
+          for (var kdr = kRows.length - 1; kdr >= 1; kdr--) {
+            if (normalizeText(kRows[kdr][0]) === kDelNorm) {
+              kSheet.deleteRow(kdr + 1);
+            }
+          }
+          continue;
+        }
+        var kNewNorm = normalizeText(kch.name);
+        if (kch.previousName) {
+          var kPrevNorm = normalizeText(kch.previousName);
+          var kConflict = null;
+          var kEditRow = -1;
+          for (var ker = 1; ker < kRows.length; ker++) {
+            var kRowNorm = normalizeText(kRows[ker][0]);
+            if (kRowNorm === kNewNorm && kRowNorm !== kPrevNorm) kConflict = String(kRows[ker][0]);
+            if (kRowNorm === kPrevNorm) kEditRow = ker + 1;
+          }
+          if (kConflict) {
+            skippedCalfDuplicates.push(kConflict);
+            continue;
+          }
+          if (kEditRow !== -1) {
+            kSheet.getRange(kEditRow, 1).setValue(String(kch.name || ''));
+            kSheet.getRange(kEditRow, 2).setNumberFormat('@').setValue(String(kch.birthDate || ''));
+            kSheet.getRange(kEditRow, 3).setValue(String(kch.motherName || ''));
+          } else {
+            var kAddIdx = kSheet.getLastRow() + 1;
+            kSheet.getRange(kAddIdx, 1).setValue(String(kch.name || ''));
+            kSheet.getRange(kAddIdx, 2).setNumberFormat('@').setValue(String(kch.birthDate || ''));
+            kSheet.getRange(kAddIdx, 3).setValue(String(kch.motherName || ''));
+          }
+        } else {
+          var kDup = null;
+          for (var ksr = 1; ksr < kRows.length; ksr++) {
+            if (normalizeText(kRows[ksr][0]) === kNewNorm) {
+              kDup = String(kRows[ksr][0]);
+              break;
+            }
+          }
+          if (kDup) {
+            skippedCalfDuplicates.push(kDup);
+            continue;
+          }
+          var kNewIdx = kSheet.getLastRow() + 1;
+          kSheet.getRange(kNewIdx, 1).setValue(String(kch.name || ''));
+          kSheet.getRange(kNewIdx, 2).setNumberFormat('@').setValue(String(kch.birthDate || ''));
+          kSheet.getRange(kNewIdx, 3).setValue(String(kch.motherName || ''));
+        }
+      }
+      return jsonOut({ ok: true, skippedDuplicates: skippedCalfDuplicates, fileUrl: calvesRes.ss.getUrl(), folderUrl: folder.getUrl() });
+    }
+
     if (!isOwner) {
       return jsonOut({ ok: false, error: 'Se requiere clave de propietario para esta operación.' });
     }
@@ -234,6 +302,19 @@ function doPost(e) {
       return jsonOut({ ok: true, records: cowsList, fileUrl: rc.ss.getUrl(), folderUrl: folder.getUrl() });
     }
 
+    if (action === 'read_calves') {
+      var rk = getOrCreateSheet(folder, CALVES_SHEET_NAME, ['Nombre de la Cría', 'Fecha de Nacimiento', 'Madre']);
+      var rkVals = rk.sheet.getDataRange().getValues();
+      var calvesList = [];
+      for (var ki = 1; ki < rkVals.length; ki++) {
+        var kn = String(rkVals[ki][0] || '').trim();
+        var kd = formatDateCell(rkVals[ki][1]);
+        var km = String(rkVals[ki][2] || '').trim();
+        if (kn && kd) calvesList.push({ name: kn, birthDate: kd, motherName: km });
+      }
+      return jsonOut({ ok: true, records: calvesList, fileUrl: rk.ss.getUrl(), folderUrl: folder.getUrl() });
+    }
+
     if (action === 'read_expenses') {
       var re = getOrCreateSheet(folder, EXPENSES_SHEET_NAME, ['Fecha', 'Gasto', 'Valor ($)']);
       var reVals = re.sheet.getDataRange().getValues();
@@ -268,6 +349,18 @@ function doPost(e) {
       for (var dci = dcVals.length - 1; dci >= 1; dci--) {
         if (normalizeText(dcVals[dci][0]) === targetCow) {
           dc.sheet.deleteRow(dci + 1);
+        }
+      }
+      return jsonOut({ ok: true });
+    }
+
+    if (action === 'delete_calf') {
+      var dk = getOrCreateSheet(folder, CALVES_SHEET_NAME, ['Nombre de la Cría', 'Fecha de Nacimiento', 'Madre']);
+      var dkVals = dk.sheet.getDataRange().getValues();
+      var targetCalf = normalizeText(payload.name);
+      for (var dki = dkVals.length - 1; dki >= 1; dki--) {
+        if (normalizeText(dkVals[dki][0]) === targetCalf) {
+          dk.sheet.deleteRow(dki + 1);
         }
       }
       return jsonOut({ ok: true });
@@ -341,6 +434,7 @@ export async function pingBridge(bridgeUrl: string) {
     folderUrl?: string;
     milkUrl?: string;
     cowsUrl?: string;
+    calvesUrl?: string;
     expensesUrl?: string;
   }>(bridgeUrl, {action: 'ping'});
 }
@@ -373,6 +467,23 @@ export async function syncCowsViaBridge(
     folderUrl?: string;
   }>(bridgeUrl, {
     action: 'sync_cows',
+    changes,
+    ...(isOwner ? {ownerCode: OWNER_ACCESS_CODE} : {}),
+  });
+}
+
+export async function syncCalvesViaBridge(
+  bridgeUrl: string,
+  changes: LocalCalfChange[],
+  isOwner: boolean
+) {
+  return await postToAppsScript<{
+    ok: boolean;
+    skippedDuplicates?: string[];
+    fileUrl?: string;
+    folderUrl?: string;
+  }>(bridgeUrl, {
+    action: 'sync_calves',
     changes,
     ...(isOwner ? {ownerCode: OWNER_ACCESS_CODE} : {}),
   });
@@ -450,6 +561,35 @@ export async function readCowsViaBridge(bridgeUrl: string): Promise<{
   };
 }
 
+export async function readCalvesViaBridge(bridgeUrl: string): Promise<{
+  records: CalfRecord[];
+  fileUrl?: string;
+  folderUrl?: string;
+}> {
+  const res = await postToAppsScript<{
+    ok: boolean;
+    records: Array<{name: string; birthDate: string; motherName?: string}>;
+    fileUrl?: string;
+    folderUrl?: string;
+  }>(bridgeUrl, {
+    action: 'read_calves',
+    ownerCode: OWNER_ACCESS_CODE,
+  });
+  const now = new Date().toISOString();
+  return {
+    fileUrl: res.fileUrl,
+    folderUrl: res.folderUrl,
+    records: (res.records || []).map((r) => ({
+      id: createRecordId(),
+      name: r.name,
+      birthDate: r.birthDate,
+      motherName: r.motherName || undefined,
+      createdAt: now,
+      updatedAt: now,
+    })),
+  };
+}
+
 export async function readExpensesViaBridge(bridgeUrl: string): Promise<{
   records: ExpenseRecord[];
   fileUrl?: string;
@@ -506,6 +646,17 @@ export async function deleteCowViaBridge(
   await postToAppsScript(bridgeUrl, {
     action: 'delete_cow',
     name: cow.name,
+    ownerCode: OWNER_ACCESS_CODE,
+  });
+}
+
+export async function deleteCalfViaBridge(
+  bridgeUrl: string,
+  calf: CalfRecord
+): Promise<void> {
+  await postToAppsScript(bridgeUrl, {
+    action: 'delete_calf',
+    name: calf.name,
     ownerCode: OWNER_ACCESS_CODE,
   });
 }

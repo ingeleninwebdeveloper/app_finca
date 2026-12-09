@@ -14,10 +14,12 @@ import {
 } from 'lucide-react';
 import type {
   ActiveTab,
+  CalfRecord,
   CowRecord,
   DriveSyncState,
   ExpenseCategory,
   ExpenseRecord,
+  LocalCalfChange,
   LocalCowChange,
   LocalExpenseChange,
   LocalMilkChange,
@@ -26,16 +28,19 @@ import type {
   UserRole,
 } from './types';
 import {
+  clearLocalCalfChanges,
   clearLocalCowChanges,
   clearLocalExpenseChanges,
   clearLocalMilkChanges,
   createRecordId,
+  loadLocalCalfChanges,
   loadLocalCowChanges,
   loadLocalExpenseChanges,
   loadLocalMilkChanges,
   loadSyncState,
   loadUserRole,
   OWNER_ACCESS_CODE,
+  saveLocalCalfChanges,
   saveLocalCowChanges,
   saveLocalExpenseChanges,
   saveLocalMilkChanges,
@@ -45,9 +50,11 @@ import {
 import {getTodayLocalISO} from './lib/dates';
 import {normalizeCowName} from './lib/normalize';
 import {
+  buildCalvesWorkbookBlob,
   buildCowsWorkbookBlob,
   buildExpensesWorkbookBlob,
   buildMilkWorkbookBlob,
+  parseCalvesWorkbookBuffer,
   parseCowsWorkbookBuffer,
   parseExpensesWorkbookBuffer,
   parseMilkWorkbookBuffer,
@@ -61,6 +68,7 @@ import {
   logout,
 } from './lib/googleAuth';
 import {
+  CALVES_EXCEL_FILENAME,
   COWS_EXCEL_FILENAME,
   downloadDriveExcelBuffer,
   DriveAuthError,
@@ -77,14 +85,17 @@ import {
 } from './lib/googleDrive';
 import {
   APPS_SCRIPT_TEMPLATE,
+  deleteCalfViaBridge,
   deleteCowViaBridge,
   deleteExpenseViaBridge,
   deleteMilkViaBridge,
   isValidAppsScriptUrl,
   pingBridge,
+  readCalvesViaBridge,
   readCowsViaBridge,
   readExpensesViaBridge,
   readMilkViaBridge,
+  syncCalvesViaBridge,
   syncCowsViaBridge,
   syncExpensesViaBridge,
   syncMilkViaBridge,
@@ -92,6 +103,7 @@ import {
 import {useOnlineStatus} from './hooks/useOnlineStatus';
 import {MilkSection} from './components/MilkSection';
 import {CowsSection} from './components/CowsSection';
+import {CalvesSection} from './components/CalvesSection';
 import {ExpensesSection} from './components/ExpensesSection';
 import {CowsDirectoryModal} from './components/CowsDirectoryModal';
 import {DriveSyncSection} from './components/DriveSyncSection';
@@ -108,6 +120,8 @@ interface FeedbackBanner {
 type DeleteIntent =
   | {kind: 'local-cow'; item: LocalCowChange}
   | {kind: 'drive-cow'; item: CowRecord}
+  | {kind: 'local-calf'; item: LocalCalfChange}
+  | {kind: 'drive-calf'; item: CalfRecord}
   | {kind: 'local-milk'; item: LocalMilkChange}
   | {kind: 'drive-milk'; item: MilkRecord}
   | {kind: 'local-expense'; item: LocalExpenseChange}
@@ -121,11 +135,13 @@ type ShareIntent =
 type PendingAction =
   | {kind: 'sync'; target: SyncTarget}
   | {kind: 'load-cows'}
+  | {kind: 'load-calves'}
   | {kind: 'load-milk'}
   | {kind: 'load-expenses'}
   | {kind: 'discover'}
   | {kind: 'share'; intent: ShareIntent}
   | {kind: 'delete-drive-cow'; item: CowRecord}
+  | {kind: 'delete-drive-calf'; item: CalfRecord}
   | {kind: 'delete-drive-milk'; item: MilkRecord}
   | {kind: 'delete-drive-expense'; item: ExpenseRecord};
 
@@ -197,6 +213,79 @@ function applyCowChangesToDriveList(
   }
 
   return {updatedCows: result, skippedDuplicates};
+}
+
+function applyCalfChangesToDriveList(
+  baseDriveCalves: CalfRecord[],
+  changes: LocalCalfChange[]
+): {updatedCalves: CalfRecord[]; skippedDuplicates: string[]} {
+  const result = [...baseDriveCalves];
+  const skippedDuplicates: string[] = [];
+
+  for (const change of changes) {
+    if (change.action === 'delete') {
+      const targetNorm = normalizeCowName(change.name);
+      for (let i = result.length - 1; i >= 0; i--) {
+        if (normalizeCowName(result[i].name) === targetNorm) {
+          result.splice(i, 1);
+        }
+      }
+      continue;
+    }
+
+    const newNorm = normalizeCowName(change.name);
+    if (change.previousName) {
+      const prevNorm = normalizeCowName(change.previousName);
+      const conflict = result.find(
+        (c) =>
+          normalizeCowName(c.name) === newNorm &&
+          normalizeCowName(c.name) !== prevNorm
+      );
+      if (conflict) {
+        skippedDuplicates.push(conflict.name);
+        continue;
+      }
+      const existingIdx = result.findIndex(
+        (c) => normalizeCowName(c.name) === prevNorm
+      );
+      if (existingIdx !== -1) {
+        result[existingIdx] = {
+          ...result[existingIdx],
+          name: change.name,
+          birthDate: change.birthDate,
+          motherName: change.motherName,
+          updatedAt: change.updatedAt,
+        };
+      } else {
+        result.push({
+          id: change.id,
+          name: change.name,
+          birthDate: change.birthDate,
+          motherName: change.motherName,
+          createdAt: change.createdAt,
+          updatedAt: change.updatedAt,
+        });
+      }
+    } else {
+      const duplicate = result.find(
+        (c) => normalizeCowName(c.name) === newNorm
+      );
+      if (duplicate) {
+        skippedDuplicates.push(duplicate.name);
+        continue;
+      }
+      result.push({
+        id: change.id,
+        name: change.name,
+        birthDate: change.birthDate,
+        motherName: change.motherName,
+        createdAt: change.createdAt,
+        updatedAt: change.updatedAt,
+      });
+    }
+  }
+
+  return {updatedCalves: result, skippedDuplicates};
 }
 
 function applyMilkChangesToDriveList(
@@ -283,6 +372,9 @@ export default function App() {
   const [localCowChanges, setLocalCowChanges] = useState<LocalCowChange[]>(() =>
     loadLocalCowChanges()
   );
+  const [localCalfChanges, setLocalCalfChanges] = useState<LocalCalfChange[]>(
+    () => loadLocalCalfChanges()
+  );
   const [localMilkChanges, setLocalMilkChanges] = useState<LocalMilkChange[]>(
     () => loadLocalMilkChanges()
   );
@@ -297,6 +389,11 @@ export default function App() {
   const [driveCows, setDriveCows] = useState<CowRecord[]>([]);
   const [driveCowsLoaded, setDriveCowsLoaded] = useState<boolean>(false);
   const [isLoadingDriveCows, setIsLoadingDriveCows] = useState<boolean>(false);
+
+  const [driveCalves, setDriveCalves] = useState<CalfRecord[]>([]);
+  const [driveCalvesLoaded, setDriveCalvesLoaded] = useState<boolean>(false);
+  const [isLoadingDriveCalves, setIsLoadingDriveCalves] =
+    useState<boolean>(false);
 
   const [driveMilkRecords, setDriveMilkRecords] = useState<MilkRecord[]>([]);
   const [driveMilkLoaded, setDriveMilkLoaded] = useState<boolean>(false);
@@ -414,11 +511,12 @@ export default function App() {
         folderWebViewLink: res.folderUrl || prev.folderWebViewLink,
         milkWebViewLink: res.milkUrl || prev.milkWebViewLink,
         cowsWebViewLink: res.cowsUrl || prev.cowsWebViewLink,
+        calvesWebViewLink: res.calvesUrl || prev.calvesWebViewLink,
         expensesWebViewLink: res.expensesUrl || prev.expensesWebViewLink,
       }));
       showFeedback(
         'success',
-        'Conexión directa activada. Ya puedes subir leche, vacas y gastos a Drive sin pedir cuenta ni autorización de Google.'
+        'Conexión directa activada. Ya puedes subir leche, vacas, crías y gastos a Drive sin pedir cuenta ni autorización de Google.'
       );
     } catch (err) {
       showFeedback(
@@ -444,23 +542,25 @@ export default function App() {
     );
   };
 
-  // Leer enlace compartido de la finca (?mode=worker&milkId=...&cowsId=...&bridgeUrl=...)
+  // Leer enlace compartido de la finca (?mode=worker&milkId=...&cowsId=...&calvesId=...&bridgeUrl=...)
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const mode = params.get('mode');
     const milkId = params.get('milkId');
     const cowsId = params.get('cowsId');
+    const calvesId = params.get('calvesId');
     const bridgeUrlParam = params.get('bridgeUrl');
     const validBridgeUrl =
       bridgeUrlParam && isValidAppsScriptUrl(bridgeUrlParam)
         ? bridgeUrlParam.trim()
         : '';
 
-    if (mode === 'worker' || milkId || cowsId || validBridgeUrl) {
+    if (mode === 'worker' || milkId || cowsId || calvesId || validBridgeUrl) {
       updateSyncState((prev) => ({
         ...prev,
         milkFileId: milkId || prev.milkFileId,
         cowsFileId: cowsId || prev.cowsFileId,
+        calvesFileId: calvesId || prev.calvesFileId,
         bridgeUrl: validBridgeUrl || prev.bridgeUrl,
       }));
       window.history.replaceState({}, '', window.location.pathname);
@@ -678,6 +778,122 @@ export default function App() {
         }
       } finally {
         setIsLoadingDriveCows(false);
+      }
+    },
+    [isOnline, showFeedback, updateSyncState]
+  );
+
+  // --- Extraer crías desde Google Drive (en memoria RAM) ---
+  const loadDriveCalves = useCallback(
+    async (silentIfMissing = false) => {
+      if (!isOnline) {
+        if (!silentIfMissing) {
+          showFeedback(
+            'info',
+            'Necesitas conexión a internet para consultar las crías en Google Drive.'
+          );
+        }
+        return;
+      }
+
+      const currentSync = loadSyncState();
+      if (currentSync.bridgeUrl) {
+        setIsLoadingDriveCalves(true);
+        try {
+          const res = await readCalvesViaBridge(currentSync.bridgeUrl);
+          setDriveCalves(res.records);
+          setDriveCalvesLoaded(true);
+          updateSyncState((prev) => ({
+            ...prev,
+            folderWebViewLink: res.folderUrl || prev.folderWebViewLink,
+            calvesWebViewLink: res.fileUrl || prev.calvesWebViewLink,
+          }));
+          if (!silentIfMissing) {
+            showFeedback(
+              'success',
+              `Se extrajeron ${res.records.length} crías desde Google Drive.`
+            );
+          }
+        } catch (err) {
+          if (!silentIfMissing) {
+            showFeedback(
+              'error',
+              err instanceof Error
+                ? err.message
+                : 'No se pudo leer el registro de crías desde Drive.'
+            );
+          }
+        } finally {
+          setIsLoadingDriveCalves(false);
+        }
+        return;
+      }
+
+      const token = getAccessToken();
+      if (!token) {
+        if (!silentIfMissing) {
+          setAuthPromptAction({kind: 'load-calves'});
+        }
+        return;
+      }
+
+      setIsLoadingDriveCalves(true);
+      try {
+        const meta = await resolveOrDiscoverDriveFile({
+          accessToken: token,
+          filename: CALVES_EXCEL_FILENAME,
+          existingFileId: currentSync.calvesFileId,
+        });
+
+        if (!meta) {
+          setDriveCalves([]);
+          setDriveCalvesLoaded(true);
+          if (!silentIfMissing) {
+            showFeedback(
+              'info',
+              'Aún no existe el archivo de crías en Google Drive. Se creará cuando guardes y actualices la primera cría.'
+            );
+          }
+          return;
+        }
+
+        const buffer = await downloadDriveExcelBuffer(token, meta.id);
+        const extracted = parseCalvesWorkbookBuffer(buffer);
+        setDriveCalves(extracted);
+        setDriveCalvesLoaded(true);
+
+        updateSyncState((prev) => ({
+          ...prev,
+          calvesFileId: meta.id,
+          calvesWebViewLink: meta.webViewLink || prev.calvesWebViewLink,
+          calvesOwnerEmail:
+            meta.owners?.[0]?.emailAddress || prev.calvesOwnerEmail,
+        }));
+
+        if (!silentIfMissing) {
+          showFeedback(
+            'success',
+            `Se extrajeron ${extracted.length} crías desde Google Drive.`
+          );
+        }
+      } catch (err) {
+        if (err instanceof DriveAuthError) {
+          clearAccessToken();
+          setHasAccessToken(false);
+          if (!silentIfMissing) {
+            setAuthPromptAction({kind: 'load-calves'});
+            showFeedback('error', err.message);
+          }
+        } else if (!silentIfMissing) {
+          showFeedback(
+            'error',
+            err instanceof Error
+              ? err.message
+              : 'No se pudo leer el archivo de crías desde Google Drive.'
+          );
+        }
+      } finally {
+        setIsLoadingDriveCalves(false);
       }
     },
     [isOnline, showFeedback, updateSyncState]
@@ -916,25 +1132,31 @@ export default function App() {
     [isOnline, isWorkerMode, showFeedback, updateSyncState]
   );
 
-  // Cargar automáticamente los animales desde Drive al entrar a "Vacas" solo en modo Propietario
+  // Cargar automáticamente vacas y crías desde Drive al entrar a "Vacas" solo en modo Propietario
   useEffect(() => {
     if (
       !isWorkerMode &&
       activeTab === 'vacas' &&
       (hasAccessToken || Boolean(syncState.bridgeUrl)) &&
-      isOnline &&
-      !driveCowsLoaded &&
-      !isLoadingDriveCows
+      isOnline
     ) {
-      void loadDriveCows(true);
+      if (!driveCowsLoaded && !isLoadingDriveCows) {
+        void loadDriveCows(true);
+      }
+      if (!driveCalvesLoaded && !isLoadingDriveCalves) {
+        void loadDriveCalves(true);
+      }
     }
   }, [
     activeTab,
+    driveCalvesLoaded,
     driveCowsLoaded,
     hasAccessToken,
+    isLoadingDriveCalves,
     isLoadingDriveCows,
     isOnline,
     isWorkerMode,
+    loadDriveCalves,
     loadDriveCows,
     syncState.bridgeUrl,
   ]);
@@ -1096,6 +1318,108 @@ export default function App() {
       input.localId || input.previousName
         ? `Edición de "${input.name}" guardada en el celular.`
         : `Vaca "${input.name}" guardada en el almacenamiento interno del celular.`
+    );
+  };
+
+  // --- Operaciones locales de Crías ---
+  const queueCalfChangeLocally = useCallback(
+    (input: {
+      localId?: string;
+      previousName?: string;
+      name: string;
+      birthDate: string;
+      motherName?: string;
+    }) => {
+      const now = new Date().toISOString();
+      setLocalCalfChanges((prev) => {
+        let next: LocalCalfChange[];
+        if (input.localId) {
+          next = prev.map((c) =>
+            c.id === input.localId
+              ? {
+                  ...c,
+                  action: 'upsert',
+                  name: input.name,
+                  previousName: input.previousName ?? c.previousName,
+                  birthDate: input.birthDate,
+                  motherName: input.motherName,
+                  updatedAt: now,
+                }
+              : c
+          );
+        } else if (input.previousName) {
+          const prevNorm = normalizeCowName(input.previousName);
+          const existingEdit = prev.find(
+            (c) =>
+              c.action === 'upsert' &&
+              normalizeCowName(c.previousName || c.name) === prevNorm
+          );
+          if (existingEdit) {
+            next = prev.map((c) =>
+              c.id === existingEdit.id
+                ? {
+                    ...c,
+                    name: input.name,
+                    birthDate: input.birthDate,
+                    motherName: input.motherName,
+                    updatedAt: now,
+                  }
+                : c
+            );
+          } else {
+            next = [
+              {
+                id: createRecordId(),
+                action: 'upsert',
+                name: input.name,
+                previousName: input.previousName,
+                birthDate: input.birthDate,
+                motherName: input.motherName,
+                createdAt: now,
+                updatedAt: now,
+              },
+              ...prev,
+            ];
+          }
+        } else {
+          next = [
+            {
+              id: createRecordId(),
+              action: 'upsert',
+              name: input.name,
+              birthDate: input.birthDate,
+              motherName: input.motherName,
+              createdAt: now,
+              updatedAt: now,
+            },
+            ...prev,
+          ];
+        }
+        saveLocalCalfChanges(next);
+        return next;
+      });
+
+      updateSyncState((prev) => ({
+        ...prev,
+        calvesPendingSync: true,
+      }));
+    },
+    [updateSyncState]
+  );
+
+  const handleSaveCalfLocalOnly = (input: {
+    localId?: string;
+    previousName?: string;
+    name: string;
+    birthDate: string;
+    motherName?: string;
+  }) => {
+    queueCalfChangeLocally(input);
+    showFeedback(
+      'success',
+      input.localId || input.previousName
+        ? `Edición de la cría "${input.name}" guardada en el celular.`
+        : `Cría "${input.name}" guardada en el almacenamiento interno del celular.`
     );
   };
 
@@ -1279,6 +1603,121 @@ export default function App() {
           err instanceof Error
             ? err.message
             : 'No se pudo eliminar el animal en Google Drive.'
+        );
+      }
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
+  const executeImmediateDriveCalfDelete = async (calf: CalfRecord) => {
+    const currentSync = loadSyncState();
+    if (currentSync.bridgeUrl) {
+      setIsSyncing(true);
+      try {
+        await deleteCalfViaBridge(currentSync.bridgeUrl, calf);
+        const targetNorm = normalizeCowName(calf.name);
+        setLocalCalfChanges((prev) => {
+          const next = prev.filter(
+            (c) => normalizeCowName(c.previousName || c.name) !== targetNorm
+          );
+          saveLocalCalfChanges(next);
+          return next;
+        });
+        setDriveCalves((prev) =>
+          prev.filter((c) => normalizeCowName(c.name) !== targetNorm)
+        );
+        setDriveCalvesLoaded(true);
+        updateSyncState((prev) => ({
+          ...prev,
+          lastCalvesSyncAt: new Date().toISOString(),
+          calvesPendingSync: loadLocalCalfChanges().length > 0,
+        }));
+        showFeedback(
+          'success',
+          `Se eliminó la cría "${calf.name}" del registro en Google Drive.`
+        );
+      } catch (err) {
+        showFeedback(
+          'error',
+          err instanceof Error
+            ? err.message
+            : 'No se pudo eliminar la cría en Google Drive.'
+        );
+      } finally {
+        setIsSyncing(false);
+      }
+      return;
+    }
+
+    const token = getAccessToken();
+    if (!token) {
+      setAuthPromptAction({kind: 'delete-drive-calf', item: calf});
+      return;
+    }
+
+    setIsSyncing(true);
+    try {
+      const meta = await resolveOrDiscoverDriveFile({
+        accessToken: token,
+        filename: CALVES_EXCEL_FILENAME,
+        existingFileId: currentSync.calvesFileId,
+      });
+
+      let latestDriveCalves = meta
+        ? parseCalvesWorkbookBuffer(
+            await downloadDriveExcelBuffer(token, meta.id)
+          )
+        : driveCalves;
+
+      const targetNorm = normalizeCowName(calf.name);
+      latestDriveCalves = latestDriveCalves.filter(
+        (c) => normalizeCowName(c.name) !== targetNorm
+      );
+
+      const blob = buildCalvesWorkbookBlob(latestDriveCalves);
+      const updatedFile = await syncExcelToGoogleDrive({
+        accessToken: token,
+        filename: CALVES_EXCEL_FILENAME,
+        blob,
+        existingFileId: meta?.id || currentSync.calvesFileId,
+      });
+
+      setLocalCalfChanges((prev) => {
+        const next = prev.filter(
+          (c) => normalizeCowName(c.previousName || c.name) !== targetNorm
+        );
+        saveLocalCalfChanges(next);
+        return next;
+      });
+
+      setDriveCalves(latestDriveCalves);
+      setDriveCalvesLoaded(true);
+
+      updateSyncState((prev) => ({
+        ...prev,
+        calvesFileId: updatedFile.id,
+        calvesWebViewLink: updatedFile.webViewLink || prev.calvesWebViewLink,
+        lastCalvesSyncAt: new Date().toISOString(),
+        calvesPendingSync: loadLocalCalfChanges().length > 0,
+      }));
+
+      showFeedback(
+        'success',
+        `Se eliminó la cría "${calf.name}" del archivo Excel en Google Drive.`
+      );
+    } catch (err) {
+      if (err instanceof DriveAuthError) {
+        clearAccessToken();
+        setHasAccessToken(false);
+        setAuthPromptAction({kind: 'delete-drive-calf', item: calf});
+        showFeedback('error', err.message);
+      } else {
+        showFeedback(
+          'error',
+          err instanceof Error
+            ? err.message
+            : 'No se pudo eliminar la cría en Google Drive.'
         );
       }
     } finally {
@@ -1576,6 +2015,54 @@ export default function App() {
       return;
     }
 
+    if (intent.kind === 'local-calf') {
+      setLocalCalfChanges((prev) => {
+        const next = prev.filter((c) => c.id !== intent.item.id);
+        saveLocalCalfChanges(next);
+        updateSyncState((s) => ({...s, calvesPendingSync: next.length > 0}));
+        return next;
+      });
+      showFeedback(
+        'info',
+        `Se quitó la cría "${intent.item.name}" de los pendientes del celular.`
+      );
+      return;
+    }
+
+    if (intent.kind === 'drive-calf') {
+      if (isOnline && hasSyncChannel) {
+        void executeImmediateDriveCalfDelete(intent.item);
+      } else {
+        const now = new Date().toISOString();
+        setLocalCalfChanges((prev) => {
+          const next: LocalCalfChange[] = [
+            ...prev.filter(
+              (c) =>
+                normalizeCowName(c.previousName || c.name) !==
+                normalizeCowName(intent.item.name)
+            ),
+            {
+              id: createRecordId(),
+              action: 'delete',
+              name: intent.item.name,
+              birthDate: intent.item.birthDate,
+              motherName: intent.item.motherName,
+              createdAt: now,
+              updatedAt: now,
+            },
+          ];
+          saveLocalCalfChanges(next);
+          return next;
+        });
+        updateSyncState((s) => ({...s, calvesPendingSync: true}));
+        showFeedback(
+          'info',
+          `Eliminación de la cría "${intent.item.name}" guardada en el celular. Se aplicará en Drive cuando actualices.`
+        );
+      }
+      return;
+    }
+
     if (intent.kind === 'local-expense') {
       setLocalExpenseChanges((prev) => {
         const next = prev.filter((r) => r.id !== intent.item.id);
@@ -1697,6 +2184,19 @@ export default function App() {
     initiateDriveSync('cows');
   };
 
+  const handleSaveAndUpdateCalves = (input?: {
+    localId?: string;
+    previousName?: string;
+    name: string;
+    birthDate: string;
+    motherName?: string;
+  }) => {
+    if (input) {
+      queueCalfChangeLocally(input);
+    }
+    initiateDriveSync('calves');
+  };
+
   const handleSaveAndUpdateExpenses = (input?: {
     localId?: string;
     date: string;
@@ -1734,6 +2234,8 @@ export default function App() {
         target === 'milk' || target === 'both' || target === 'all';
       const syncCows =
         target === 'cows' || target === 'both' || target === 'all';
+      const syncCalves =
+        target === 'calves' || target === 'both' || target === 'all';
       const syncExpenses =
         !isWorkerMode && (target === 'expenses' || target === 'all');
 
@@ -1744,6 +2246,7 @@ export default function App() {
         let bridgeFolderUrl = latestSync.folderWebViewLink;
         let bridgeMilkUrl = latestSync.milkWebViewLink;
         let bridgeCowsUrl = latestSync.cowsWebViewLink;
+        let bridgeCalvesUrl = latestSync.calvesWebViewLink;
         let bridgeExpensesUrl = latestSync.expensesWebViewLink;
 
         if (syncMilk) {
@@ -1799,6 +2302,37 @@ export default function App() {
           }
         }
 
+        if (syncCalves) {
+          const pendingCalves = loadLocalCalfChanges();
+          const res = await syncCalvesViaBridge(
+            bridgeUrl,
+            pendingCalves,
+            !isWorkerMode
+          );
+          skippedDuplicates = [
+            ...skippedDuplicates,
+            ...(res.skippedDuplicates || []),
+          ];
+          if (res.folderUrl) bridgeFolderUrl = res.folderUrl;
+          if (res.fileUrl) bridgeCalvesUrl = res.fileUrl;
+          clearLocalCalfChanges();
+          setLocalCalfChanges([]);
+          if (!isWorkerMode) {
+            try {
+              const refreshed = await readCalvesViaBridge(bridgeUrl);
+              setDriveCalves(refreshed.records);
+              setDriveCalvesLoaded(true);
+            } catch {
+              const applied = applyCalfChangesToDriveList(
+                driveCalves,
+                pendingCalves
+              );
+              setDriveCalves(applied.updatedCalves);
+              setDriveCalvesLoaded(true);
+            }
+          }
+        }
+
         if (syncExpenses) {
           const pendingExpenses = loadLocalExpenseChanges();
           const res = await syncExpensesViaBridge(bridgeUrl, pendingExpenses);
@@ -1823,12 +2357,16 @@ export default function App() {
           folderWebViewLink: bridgeFolderUrl,
           milkWebViewLink: bridgeMilkUrl,
           cowsWebViewLink: bridgeCowsUrl,
+          calvesWebViewLink: bridgeCalvesUrl,
           expensesWebViewLink: bridgeExpensesUrl,
           ...(syncMilk
             ? {lastMilkSyncAt: nowISO, milkPendingSync: false}
             : {}),
           ...(syncCows
             ? {lastCowsSyncAt: nowISO, cowsPendingSync: false}
+            : {}),
+          ...(syncCalves
+            ? {lastCalvesSyncAt: nowISO, calvesPendingSync: false}
             : {}),
           ...(syncExpenses
             ? {lastExpensesSyncAt: nowISO, expensesPendingSync: false}
@@ -1855,6 +2393,11 @@ export default function App() {
             'success',
             'Registros de animales actualizados en Drive sin pedir cuenta Google y borrados del celular.'
           );
+        } else if (target === 'calves') {
+          showFeedback(
+            'success',
+            'Registros de crías actualizados en Drive sin pedir cuenta Google y borrados del celular.'
+          );
         } else if (target === 'expenses') {
           showFeedback(
             'success',
@@ -1876,12 +2419,16 @@ export default function App() {
       let updatedCowsResult: Awaited<
         ReturnType<typeof syncExcelToGoogleDrive>
       > | null = null;
+      let updatedCalvesResult: Awaited<
+        ReturnType<typeof syncExcelToGoogleDrive>
+      > | null = null;
       let updatedExpensesResult: Awaited<
         ReturnType<typeof syncExcelToGoogleDrive>
       > | null = null;
 
       let finalMilkList: MilkRecord[] | null = null;
       let finalCowsList: CowRecord[] | null = null;
+      let finalCalvesList: CalfRecord[] | null = null;
       let finalExpensesList: ExpenseRecord[] | null = null;
 
       if (syncMilk && token) {
@@ -1967,6 +2514,54 @@ export default function App() {
         }
       }
 
+      if (syncCalves && token) {
+        const pendingCalves = loadLocalCalfChanges();
+        const existingCalvesMeta = await resolveOrDiscoverDriveFile({
+          accessToken: token,
+          filename: CALVES_EXCEL_FILENAME,
+          existingFileId: latestSync.calvesFileId,
+        });
+
+        let baseDriveCalves: CalfRecord[] = [];
+        if (existingCalvesMeta) {
+          try {
+            const buffer = await downloadDriveExcelBuffer(
+              token,
+              existingCalvesMeta.id
+            );
+            baseDriveCalves = parseCalvesWorkbookBuffer(buffer);
+          } catch {
+            baseDriveCalves = [];
+          }
+        }
+
+        const applied = applyCalfChangesToDriveList(
+          baseDriveCalves,
+          pendingCalves
+        );
+        finalCalvesList = applied.updatedCalves;
+        skippedDuplicates = [
+          ...skippedDuplicates,
+          ...applied.skippedDuplicates,
+        ];
+
+        const calvesBlob = buildCalvesWorkbookBlob(finalCalvesList);
+
+        updatedCalvesResult = await syncExcelToGoogleDrive({
+          accessToken: token,
+          filename: CALVES_EXCEL_FILENAME,
+          blob: calvesBlob,
+          existingFileId: existingCalvesMeta?.id || latestSync.calvesFileId,
+        });
+
+        clearLocalCalfChanges();
+        setLocalCalfChanges([]);
+        if (!isWorkerMode) {
+          setDriveCalves(finalCalvesList);
+          setDriveCalvesLoaded(true);
+        }
+      }
+
       if (syncExpenses && token) {
         const pendingExpenses = loadLocalExpenseChanges();
         const existingExpensesMeta = await resolveOrDiscoverDriveFile({
@@ -2011,6 +2606,7 @@ export default function App() {
 
       const resolvedFolder =
         updatedCowsResult?.folder ||
+        updatedCalvesResult?.folder ||
         updatedMilkResult?.folder ||
         updatedExpensesResult?.folder;
 
@@ -2043,6 +2639,17 @@ export default function App() {
                 latestSync.cowsOwnerEmail,
               lastCowsSyncAt: nowISO,
               cowsPendingSync: false,
+            }
+          : {}),
+        ...(updatedCalvesResult
+          ? {
+              calvesFileId: updatedCalvesResult.id,
+              calvesWebViewLink: updatedCalvesResult.webViewLink,
+              calvesOwnerEmail:
+                updatedCalvesResult.owners?.[0]?.emailAddress ||
+                latestSync.calvesOwnerEmail,
+              lastCalvesSyncAt: nowISO,
+              calvesPendingSync: false,
             }
           : {}),
         ...(updatedExpensesResult
@@ -2082,6 +2689,11 @@ export default function App() {
         showFeedback(
           'success',
           'Registros de animales actualizados en Drive y borrados de la memoria del celular.'
+        );
+      } else if (target === 'calves') {
+        showFeedback(
+          'success',
+          'Registros de crías actualizados en Drive y borrados de la memoria del celular.'
         );
       } else if (target === 'expenses') {
         showFeedback(
@@ -2124,7 +2736,7 @@ export default function App() {
     setIsDiscovering(true);
     try {
       const currentSync = loadSyncState();
-      const [milkMeta, cowsMeta] = await Promise.all([
+      const [milkMeta, cowsMeta, calvesMeta] = await Promise.all([
         resolveOrDiscoverDriveFile({
           accessToken: token,
           filename: MILK_EXCEL_FILENAME,
@@ -2135,9 +2747,14 @@ export default function App() {
           filename: COWS_EXCEL_FILENAME,
           existingFileId: currentSync.cowsFileId,
         }),
+        resolveOrDiscoverDriveFile({
+          accessToken: token,
+          filename: CALVES_EXCEL_FILENAME,
+          existingFileId: currentSync.calvesFileId,
+        }),
       ]);
 
-      if (!milkMeta && !cowsMeta) {
+      if (!milkMeta && !cowsMeta && !calvesMeta) {
         showFeedback(
           'info',
           'No se encontraron archivos de la finca compartidos con esta cuenta. Pídele al dueño que te autorice o te envíe el enlace desde la aplicación.'
@@ -2161,11 +2778,22 @@ export default function App() {
               cowsOwnerEmail: cowsMeta.owners?.[0]?.emailAddress,
             }
           : {}),
+        ...(calvesMeta
+          ? {
+              calvesFileId: calvesMeta.id,
+              calvesWebViewLink: calvesMeta.webViewLink,
+              calvesOwnerEmail: calvesMeta.owners?.[0]?.emailAddress,
+            }
+          : {}),
       };
       setSyncState(nextSync);
       saveSyncState(nextSync);
 
-      await Promise.all([loadDriveCows(true), loadDriveMilk(true)]);
+      await Promise.all([
+        loadDriveCows(true),
+        loadDriveCalves(true),
+        loadDriveMilk(true),
+      ]);
       await refreshPermissions(nextSync);
 
       showFeedback(
@@ -2189,7 +2817,13 @@ export default function App() {
     } finally {
       setIsDiscovering(false);
     }
-  }, [loadDriveCows, loadDriveMilk, refreshPermissions, showFeedback]);
+  }, [
+    loadDriveCalves,
+    loadDriveCows,
+    loadDriveMilk,
+    refreshPermissions,
+    showFeedback,
+  ]);
 
   // --- Autorización y permisos en Drive ---
   const handleRequestShareIntent = (intent: ShareIntent) => {
@@ -2217,9 +2851,11 @@ export default function App() {
       return;
     }
 
-    const fileIds = [syncState.milkFileId, syncState.cowsFileId].filter(
-      (id): id is string => Boolean(id)
-    );
+    const fileIds = [
+      syncState.milkFileId,
+      syncState.cowsFileId,
+      syncState.calvesFileId,
+    ].filter((id): id is string => Boolean(id));
     if (fileIds.length === 0) {
       setShareIntent(null);
       return;
@@ -2317,6 +2953,7 @@ export default function App() {
     if (syncState.bridgeUrl) params.set('bridgeUrl', syncState.bridgeUrl);
     if (syncState.milkFileId) params.set('milkId', syncState.milkFileId);
     if (syncState.cowsFileId) params.set('cowsId', syncState.cowsFileId);
+    if (syncState.calvesFileId) params.set('calvesId', syncState.calvesFileId);
     const inviteUrl = `${window.location.origin}/?${params.toString()}`;
 
     try {
@@ -2324,7 +2961,7 @@ export default function App() {
       showFeedback(
         'success',
         syncState.bridgeUrl
-          ? 'Enlace de Trabajador copiado. Podrá guardar y subir leche o vacas directo a Drive sin iniciar sesión en Google.'
+          ? 'Enlace de Trabajador copiado. Podrá guardar y subir leche, vacas o crías directo a Drive sin iniciar sesión en Google.'
           : 'Enlace de Trabajador copiado. Solo vincula leche y animales (sin gastos ni acceso a descargar Drive).'
       );
     } catch {
@@ -2340,6 +2977,8 @@ export default function App() {
     setShowCowsDirectory(false);
     setDriveCows([]);
     setDriveCowsLoaded(false);
+    setDriveCalves([]);
+    setDriveCalvesLoaded(false);
     setDriveMilkRecords([]);
     setDriveMilkLoaded(false);
     setDriveExpenses([]);
@@ -2374,6 +3013,8 @@ export default function App() {
           setPendingSyncTarget(continueAction.target);
         } else if (continueAction?.kind === 'load-cows' && !isWorkerMode) {
           void loadDriveCows(false);
+        } else if (continueAction?.kind === 'load-calves' && !isWorkerMode) {
+          void loadDriveCalves(false);
         } else if (continueAction?.kind === 'load-milk' && !isWorkerMode) {
           void loadDriveMilk(false);
         } else if (continueAction?.kind === 'load-expenses' && !isWorkerMode) {
@@ -2384,6 +3025,11 @@ export default function App() {
           setShareIntent(continueAction.intent);
         } else if (continueAction?.kind === 'delete-drive-cow' && !isWorkerMode) {
           void executeImmediateDriveCowDelete(continueAction.item);
+        } else if (
+          continueAction?.kind === 'delete-drive-calf' &&
+          !isWorkerMode
+        ) {
+          void executeImmediateDriveCalfDelete(continueAction.item);
         } else if (
           continueAction?.kind === 'delete-drive-milk' &&
           !isWorkerMode
@@ -2420,6 +3066,8 @@ export default function App() {
     setCanManageSharing(false);
     setDriveCows([]);
     setDriveCowsLoaded(false);
+    setDriveCalves([]);
+    setDriveCalvesLoaded(false);
     setDriveMilkRecords([]);
     setDriveMilkLoaded(false);
     setDriveExpenses([]);
@@ -2456,6 +3104,20 @@ export default function App() {
     );
   };
 
+  const handleDownloadCalvesExcel = () => {
+    if (isWorkerMode) return;
+    const {updatedCalves} = applyCalfChangesToDriveList(
+      driveCalves,
+      localCalfChanges
+    );
+    const blob = buildCalvesWorkbookBlob(updatedCalves);
+    triggerLocalExcelDownload(blob, CALVES_EXCEL_FILENAME);
+    showFeedback(
+      'success',
+      `Excel "${CALVES_EXCEL_FILENAME}" descargado en el dispositivo.`
+    );
+  };
+
   const handleDownloadExpensesExcel = () => {
     if (isWorkerMode) return;
     const combined = applyExpenseChangesToDriveList(
@@ -2486,6 +3148,7 @@ export default function App() {
   const hasPendingSync =
     localMilkChanges.length > 0 ||
     localCowChanges.length > 0 ||
+    localCalfChanges.length > 0 ||
     (!isWorkerMode && localExpenseChanges.length > 0);
 
   const confirmSyncDetails = (() => {
@@ -2511,6 +3174,17 @@ export default function App() {
         isWorkerMode
           ? `Registro de vacas — ${localCowChanges.length} cambio(s) pendiente(s) por subir y limpiar del celular`
           : `${COWS_EXCEL_FILENAME} — ${localCowChanges.length} cambio(s) pendiente(s) por subir y limpiar del celular`
+      );
+    }
+    if (
+      pendingSyncTarget === 'calves' ||
+      pendingSyncTarget === 'both' ||
+      pendingSyncTarget === 'all'
+    ) {
+      lines.push(
+        isWorkerMode
+          ? `Registro de crías — ${localCalfChanges.length} cambio(s) pendiente(s) por subir y limpiar del celular`
+          : `${CALVES_EXCEL_FILENAME} — ${localCalfChanges.length} cambio(s) pendiente(s) por subir y limpiar del celular`
       );
     }
     if (
@@ -2569,6 +3243,13 @@ export default function App() {
           'Este cambio pendiente se eliminará de la memoria del celular antes de subirlo a Drive.',
       };
     }
+    if (deleteIntent.kind === 'local-calf') {
+      return {
+        title: `¿Quitar cría pendiente "${deleteIntent.item.name}"?`,
+        description:
+          'Este registro pendiente se eliminará de la memoria del celular antes de subirlo a Drive.',
+      };
+    }
     if (deleteIntent.kind === 'local-milk') {
       return {
         title: '¿Eliminar registro pendiente de leche?',
@@ -2588,6 +3269,14 @@ export default function App() {
         title: `¿Eliminar a "${deleteIntent.item.name}"?`,
         description: canSyncNow
           ? 'Este animal se eliminará del archivo en Google Drive.'
+          : 'La eliminación quedará guardada en el celular para aplicarse en Drive cuando te conectes.',
+      };
+    }
+    if (deleteIntent.kind === 'drive-calf') {
+      return {
+        title: `¿Eliminar la cría "${deleteIntent.item.name}"?`,
+        description: canSyncNow
+          ? 'Esta cría se eliminará del archivo en Google Drive.'
           : 'La eliminación quedará guardada en el celular para aplicarse en Drive cuando te conectes.',
       };
     }
@@ -2861,29 +3550,55 @@ export default function App() {
         )}
 
         {activeTab === 'vacas' && (
-          <CowsSection
-            localChanges={localCowChanges}
-            driveCows={isWorkerMode ? [] : driveCows}
-            driveLoaded={!isWorkerMode && driveCowsLoaded}
-            isLoadingDrive={isLoadingDriveCows}
-            syncState={syncState}
-            isOnline={isOnline}
-            isSyncing={isSyncing}
-            hasAccessToken={hasAccessToken || Boolean(syncState.bridgeUrl)}
-            isWorkerMode={isWorkerMode}
-            cowToEdit={cowToEdit}
-            onSaveLocal={handleSaveCowLocalOnly}
-            onSaveAndUpdateDrive={handleSaveAndUpdateCows}
-            onDeleteLocalChange={(change) =>
-              setDeleteIntent({kind: 'local-cow', item: change})
-            }
-            onDeleteDriveCow={(cow) =>
-              setDeleteIntent({kind: 'drive-cow', item: cow})
-            }
-            onLoadDriveCows={() => void loadDriveCows(false)}
-            onOpenDirectoryModal={handleOpenCowsDirectory}
-            onDownloadLocalExcel={handleDownloadCowsExcel}
-          />
+          <div className="space-y-8">
+            <CowsSection
+              localChanges={localCowChanges}
+              driveCows={isWorkerMode ? [] : driveCows}
+              driveLoaded={!isWorkerMode && driveCowsLoaded}
+              isLoadingDrive={isLoadingDriveCows}
+              syncState={syncState}
+              isOnline={isOnline}
+              isSyncing={isSyncing}
+              hasAccessToken={hasAccessToken || Boolean(syncState.bridgeUrl)}
+              isWorkerMode={isWorkerMode}
+              cowToEdit={cowToEdit}
+              onSaveLocal={handleSaveCowLocalOnly}
+              onSaveAndUpdateDrive={handleSaveAndUpdateCows}
+              onDeleteLocalChange={(change) =>
+                setDeleteIntent({kind: 'local-cow', item: change})
+              }
+              onDeleteDriveCow={(cow) =>
+                setDeleteIntent({kind: 'drive-cow', item: cow})
+              }
+              onLoadDriveCows={() => void loadDriveCows(false)}
+              onOpenDirectoryModal={handleOpenCowsDirectory}
+              onDownloadLocalExcel={handleDownloadCowsExcel}
+            />
+
+            <CalvesSection
+              localChanges={localCalfChanges}
+              driveCalves={isWorkerMode ? [] : driveCalves}
+              driveCows={isWorkerMode ? [] : driveCows}
+              localCowChanges={localCowChanges}
+              driveLoaded={!isWorkerMode && driveCalvesLoaded}
+              isLoadingDrive={isLoadingDriveCalves}
+              syncState={syncState}
+              isOnline={isOnline}
+              isSyncing={isSyncing}
+              hasAccessToken={hasAccessToken || Boolean(syncState.bridgeUrl)}
+              isWorkerMode={isWorkerMode}
+              onSaveLocal={handleSaveCalfLocalOnly}
+              onSaveAndUpdateDrive={handleSaveAndUpdateCalves}
+              onDeleteLocalChange={(change) =>
+                setDeleteIntent({kind: 'local-calf', item: change})
+              }
+              onDeleteDriveCalf={(calf) =>
+                setDeleteIntent({kind: 'drive-calf', item: calf})
+              }
+              onLoadDriveCalves={() => void loadDriveCalves(false)}
+              onDownloadLocalExcel={handleDownloadCalvesExcel}
+            />
+          </div>
         )}
 
         {!isWorkerMode && activeTab === 'gastos' && (
@@ -2920,6 +3635,7 @@ export default function App() {
             isManagingAccess={isManagingAccess}
             milkRecords={localMilkChanges}
             cows={localCowChanges}
+            calves={localCalfChanges}
             expenses={localExpenseChanges}
             syncState={syncState}
             permissions={permissions}
@@ -2933,10 +3649,12 @@ export default function App() {
             onRequestImport={(target) => {
               if (target === 'milk') void loadDriveMilk(false);
               else if (target === 'cows') void loadDriveCows(false);
+              else if (target === 'calves') void loadDriveCalves(false);
               else if (target === 'expenses') void loadDriveExpenses(false);
               else {
                 void loadDriveMilk(false);
                 void loadDriveCows(false);
+                void loadDriveCalves(false);
                 void loadDriveExpenses(false);
               }
             }}
@@ -2956,6 +3674,7 @@ export default function App() {
             onOpenCowsDirectory={handleOpenCowsDirectory}
             onDownloadMilkExcel={handleDownloadMilkExcel}
             onDownloadCowsExcel={handleDownloadCowsExcel}
+            onDownloadCalvesExcel={handleDownloadCalvesExcel}
             onDownloadExpensesExcel={handleDownloadExpensesExcel}
           />
         )}
