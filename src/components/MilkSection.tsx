@@ -20,22 +20,7 @@ import {
   getCurrentYearMonth,
   getTodayLocalISO,
 } from '../lib/dates';
-
-const DEFAULT_MILK_PRICE_COP = 2200;
-const MILK_PRICE_KEY = 'finca_el_retiro_milk_price_v1';
-
-function loadSavedMilkPrice(): number {
-  try {
-    const raw = localStorage.getItem(MILK_PRICE_KEY);
-    if (!raw) return DEFAULT_MILK_PRICE_COP;
-    const parsed = Number(raw);
-    return Number.isFinite(parsed) && parsed > 0
-      ? parsed
-      : DEFAULT_MILK_PRICE_COP;
-  } catch {
-    return DEFAULT_MILK_PRICE_COP;
-  }
-}
+import {loadSavedMilkPrice, saveMilkPrice} from '../lib/storage';
 
 function formatCOP(value: number): string {
   return `$${Math.round(value).toLocaleString('es-CO', {
@@ -226,11 +211,7 @@ export const MilkSection: React.FC<MilkSectionProps> = ({
     const rounded = Math.round(parsed);
     setMilkPricePerLiter(rounded);
     setPriceDraft(String(rounded));
-    try {
-      localStorage.setItem(MILK_PRICE_KEY, String(rounded));
-    } catch {
-      // Ignore storage errors
-    }
+    saveMilkPrice(rounded);
     setIsEditingPrice(false);
   };
 

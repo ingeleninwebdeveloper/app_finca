@@ -31,11 +31,13 @@ import {
   getCurrentYearMonth,
   getTodayLocalISO,
 } from '../lib/dates';
+import {loadSavedMilkPrice} from '../lib/storage';
 
 type FormEntryType = 'expense' | 'income';
 type HistoryTypeFilter = 'both' | 'income' | 'expense';
 
 interface ExpensesSectionProps {
+  isWorkerMode: boolean;
   localExpenseChanges: LocalExpenseChange[];
   driveExpenses: ExpenseRecord[];
   driveExpensesLoaded: boolean;
@@ -92,6 +94,7 @@ function formatCOP(value: number): string {
 }
 
 export const ExpensesSection: React.FC<ExpensesSectionProps> = ({
+  isWorkerMode,
   localExpenseChanges,
   driveExpenses,
   driveExpensesLoaded,
@@ -117,6 +120,7 @@ export const ExpensesSection: React.FC<ExpensesSectionProps> = ({
 }) => {
   const todayISO = getTodayLocalISO();
   const currentMonth = getCurrentYearMonth();
+  const milkPricePerLiter = loadSavedMilkPrice();
 
   const [entryType, setEntryType] = useState<FormEntryType>('expense');
   const [editingLocalId, setEditingLocalId] = useState<string | null>(null);
@@ -165,7 +169,7 @@ export const ExpensesSection: React.FC<ExpensesSectionProps> = ({
     return timestamps.sort((a, b) => b.localeCompare(a))[0];
   }, [syncState.lastExpensesSyncAt, syncState.lastIncomesSyncAt]);
 
-  // Resumen mensual combinado (Drive + pendientes locales) separado por mes y por tipo
+  // Resumen mensual combinado (Drive + pendientes locales) separado por mes y utilidad (venta de leche - gastos)
   const monthlySummaries = useMemo(() => {
     const map = new Map<
       string,
@@ -176,6 +180,8 @@ export const ExpensesSection: React.FC<ExpensesSectionProps> = ({
         expenseTotal: number;
         expenseCount: number;
         milkLiters: number;
+        milkIncomeTotal: number;
+        utilityTotal: number;
       }
     >();
 
@@ -190,6 +196,8 @@ export const ExpensesSection: React.FC<ExpensesSectionProps> = ({
           expenseTotal: 0,
           expenseCount: 0,
           milkLiters: 0,
+          milkIncomeTotal: 0,
+          utilityTotal: 0,
         };
         map.set(month, entry);
       }
@@ -235,15 +243,24 @@ export const ExpensesSection: React.FC<ExpensesSectionProps> = ({
       }
     }
 
-    return Array.from(map.values()).sort((a, b) =>
-      b.month.localeCompare(a.month)
-    );
+    return Array.from(map.values())
+      .map((item) => {
+        const milkIncomeTotal = Math.round(item.milkLiters * milkPricePerLiter);
+        const utilityTotal = milkIncomeTotal - item.expenseTotal;
+        return {
+          ...item,
+          milkIncomeTotal,
+          utilityTotal,
+        };
+      })
+      .sort((a, b) => b.month.localeCompare(a.month));
   }, [
     currentMonth,
     driveExpenses,
     driveIncomes,
     localExpenseUpserts,
     localIncomeUpserts,
+    milkPricePerLiter,
     milkRecords,
   ]);
 
@@ -255,8 +272,19 @@ export const ExpensesSection: React.FC<ExpensesSectionProps> = ({
           incomeCount: acc.incomeCount + m.incomeCount,
           expenseTotal: acc.expenseTotal + m.expenseTotal,
           expenseCount: acc.expenseCount + m.expenseCount,
+          milkLiters: acc.milkLiters + m.milkLiters,
+          milkIncomeTotal: acc.milkIncomeTotal + m.milkIncomeTotal,
+          utilityTotal: acc.utilityTotal + m.utilityTotal,
         }),
-        {incomeTotal: 0, incomeCount: 0, expenseTotal: 0, expenseCount: 0}
+        {
+          incomeTotal: 0,
+          incomeCount: 0,
+          expenseTotal: 0,
+          expenseCount: 0,
+          milkLiters: 0,
+          milkIncomeTotal: 0,
+          utilityTotal: 0,
+        }
       );
     }
     const found = monthlySummaries.find((m) => m.month === selectedMonth);
@@ -266,6 +294,9 @@ export const ExpensesSection: React.FC<ExpensesSectionProps> = ({
         incomeCount: 0,
         expenseTotal: 0,
         expenseCount: 0,
+        milkLiters: 0,
+        milkIncomeTotal: 0,
+        utilityTotal: 0,
       }
     );
   }, [monthlySummaries, selectedMonth]);
@@ -505,7 +536,11 @@ export const ExpensesSection: React.FC<ExpensesSectionProps> = ({
     (entryType === 'expense' && selectedExpenseCategory === 'Otra') ||
     (entryType === 'income' && selectedIncomeCategory === 'Otro');
 
-  const balanceNeto = activeSummary.incomeTotal - activeSummary.expenseTotal;
+  if (isWorkerMode) {
+    return null;
+  }
+
+  const utilidadMes = activeSummary.utilityTotal;
   const activePeriodLabel =
     selectedMonth === 'all'
       ? 'Todos los meses'
@@ -785,16 +820,17 @@ export const ExpensesSection: React.FC<ExpensesSectionProps> = ({
         aria-labelledby="expenses-history-heading"
         className="space-y-4 lg:col-span-7"
       >
-        {/* Resumen mensual de Ingresos y Gastos separados */}
+        {/* Utilidad mensual: Ingresos por venta de leche menos Gastos generados */}
         <div className="rounded-2xl border border-[#E2E6DF] bg-white p-5 sm:p-6">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <h3 className="text-base font-bold text-[#18221B]">
-                Control mensual: Ingresos y Gastos separados
+                Utilidad mensual (Venta de leche − Gastos)
               </h3>
               <p className="mt-0.5 text-xs text-[#526056]">
-                Elige un mes para ver únicamente sus gastos e ingresos (ejemplo:
-                solo diciembre o solo enero).
+                Solo visible para el propietario · Deduce los gastos de cada mes
+                de los ingresos por venta de leche ({formatCOP(milkPricePerLiter)}
+                /L).
               </p>
             </div>
 
@@ -828,14 +864,24 @@ export const ExpensesSection: React.FC<ExpensesSectionProps> = ({
           <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div className="rounded-xl border border-[#D4E6DA] bg-[#F4FAF6] p-3.5">
               <p className="text-xs font-semibold text-[#2D6A4F]">
-                Ingresos · {activePeriodLabel}
+                Venta de leche · {activePeriodLabel}
               </p>
               <p className="font-mono-tabular mt-1 text-lg font-bold text-[#1B4332] sm:text-xl">
-                {formatCOP(activeSummary.incomeTotal)}
+                {formatCOP(activeSummary.milkIncomeTotal)}
               </p>
               <p className="mt-0.5 text-[11px] text-[#526056]">
-                {activeSummary.incomeCount}{' '}
-                {activeSummary.incomeCount === 1 ? 'registro' : 'registros'}
+                <span className="font-mono-tabular font-semibold">
+                  {activeSummary.milkLiters.toLocaleString('es-CO', {
+                    maximumFractionDigits: 1,
+                  })}{' '}
+                  L
+                </span>{' '}
+                × {formatCOP(milkPricePerLiter)}
+                {activeSummary.incomeTotal > 0 && (
+                  <span>
+                    {' · '}Otros: +{formatCOP(activeSummary.incomeTotal)}
+                  </span>
+                )}
               </p>
             </div>
 
@@ -852,19 +898,29 @@ export const ExpensesSection: React.FC<ExpensesSectionProps> = ({
               </p>
             </div>
 
-            <div className="rounded-xl border border-[#E2E6DF] bg-[#F7F8F5] p-3.5">
-              <p className="text-xs font-semibold text-[#526056]">
-                Balance · {activePeriodLabel}
+            <div
+              className={`rounded-xl border p-3.5 ${
+                utilidadMes >= 0
+                  ? 'border-[#B7D7C2] bg-[#E9F2EC]'
+                  : 'border-red-200 bg-red-50'
+              }`}
+            >
+              <p
+                className={`text-xs font-semibold ${
+                  utilidadMes >= 0 ? 'text-[#1B4332]' : 'text-red-800'
+                }`}
+              >
+                Utilidad · {activePeriodLabel}
               </p>
               <p
                 className={`font-mono-tabular mt-1 text-lg font-bold sm:text-xl ${
-                  balanceNeto >= 0 ? 'text-[#1B4332]' : 'text-red-700'
+                  utilidadMes >= 0 ? 'text-[#1B4332]' : 'text-red-700'
                 }`}
               >
-                {formatCOP(balanceNeto)}
+                {formatCOP(utilidadMes)}
               </p>
               <p className="mt-0.5 text-[11px] text-[#526056]">
-                Ingresos menos gastos
+                Ingresos leche menos gastos
               </p>
             </div>
           </div>
@@ -873,7 +929,7 @@ export const ExpensesSection: React.FC<ExpensesSectionProps> = ({
           <div className="mt-5 border-t border-[#EEF2EB] pt-4">
             <div className="flex items-center justify-between gap-2">
               <h4 className="text-xs font-bold uppercase tracking-wider text-[#526056]">
-                Desglose mes por mes
+                Utilidad mes por mes
               </h4>
               {selectedMonth !== 'all' && (
                 <button
@@ -889,7 +945,7 @@ export const ExpensesSection: React.FC<ExpensesSectionProps> = ({
             <div className="mt-2.5 divide-y divide-[#EEF2EB] rounded-xl border border-[#E2E6DF]">
               {monthlySummaries.map((item) => {
                 const isSelected = selectedMonth === item.month;
-                const monthBalance = item.incomeTotal - item.expenseTotal;
+                const monthUtility = item.utilityTotal;
                 return (
                   <button
                     key={item.month}
@@ -910,17 +966,24 @@ export const ExpensesSection: React.FC<ExpensesSectionProps> = ({
                         {formatMonthYearSpanish(item.month)}
                       </p>
                       <p className="mt-0.5 text-xs text-[#526056]">
-                        {item.incomeCount}{' '}
-                        {item.incomeCount === 1 ? 'ingreso' : 'ingresos'} ·{' '}
-                        {item.expenseCount}{' '}
-                        {item.expenseCount === 1 ? 'gasto' : 'gastos'}
-                        {item.milkLiters > 0 && (
+                        <span className="font-mono-tabular font-semibold">
+                          {item.milkLiters.toLocaleString('es-CO', {
+                            maximumFractionDigits: 1,
+                          })}{' '}
+                          L leche
+                        </span>
+                        <span aria-hidden="true"> · </span>
+                        <span>
+                          {item.expenseCount}{' '}
+                          {item.expenseCount === 1 ? 'gasto' : 'gastos'}
+                        </span>
+                        {item.incomeCount > 0 && (
                           <span>
                             {' · '}
-                            {item.milkLiters.toLocaleString('es-CO', {
-                              maximumFractionDigits: 1,
-                            })}{' '}
-                            L leche ({formatCOP(Math.round(item.milkLiters * 2200))})
+                            {item.incomeCount}{' '}
+                            {item.incomeCount === 1
+                              ? 'otro ingreso'
+                              : 'otros ingresos'}
                           </span>
                         )}
                       </p>
@@ -929,10 +992,10 @@ export const ExpensesSection: React.FC<ExpensesSectionProps> = ({
                     <div className="grid grid-cols-3 gap-3 sm:text-right">
                       <div>
                         <p className="text-[11px] font-medium text-[#2D6A4F]">
-                          Ingresos
+                          Venta leche
                         </p>
                         <p className="font-mono-tabular text-sm font-bold text-[#1B4332]">
-                          {formatCOP(item.incomeTotal)}
+                          {formatCOP(item.milkIncomeTotal)}
                         </p>
                       </div>
                       <div>
@@ -945,16 +1008,16 @@ export const ExpensesSection: React.FC<ExpensesSectionProps> = ({
                       </div>
                       <div>
                         <p className="text-[11px] font-medium text-[#526056]">
-                          Balance
+                          Utilidad
                         </p>
                         <p
                           className={`font-mono-tabular text-sm font-bold ${
-                            monthBalance >= 0
-                              ? 'text-[#18221B]'
+                            monthUtility >= 0
+                              ? 'text-[#1B4332]'
                               : 'text-red-700'
                           }`}
                         >
-                          {formatCOP(monthBalance)}
+                          {formatCOP(monthUtility)}
                         </p>
                       </div>
                     </div>

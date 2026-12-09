@@ -1332,6 +1332,7 @@ export default function App() {
       await Promise.all([
         loadDriveExpenses(silentIfMissing),
         loadDriveIncomes(silentIfMissing),
+        loadDriveMilk(true),
       ]);
     },
     [
@@ -1339,6 +1340,7 @@ export default function App() {
       isWorkerMode,
       loadDriveExpenses,
       loadDriveIncomes,
+      loadDriveMilk,
       showFeedback,
     ]
   );
@@ -4295,6 +4297,7 @@ export default function App() {
 
         {!isWorkerMode && activeTab === 'gastos' && (
           <ExpensesSection
+            isWorkerMode={isWorkerMode}
             localExpenseChanges={localExpenseChanges}
             driveExpenses={driveExpenses}
             driveExpensesLoaded={driveExpensesLoaded}
