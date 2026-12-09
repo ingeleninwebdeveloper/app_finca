@@ -44,6 +44,7 @@ export type ExpenseCategory =
   | 'Vitaminizada'
   | 'Viaje'
   | 'Compra de animales'
+  | 'Sal'
   | 'Otra';
 
 export const EXPENSE_CATEGORIES: ExpenseCategory[] = [
@@ -53,6 +54,7 @@ export const EXPENSE_CATEGORIES: ExpenseCategory[] = [
   'Vitaminizada',
   'Viaje',
   'Compra de animales',
+  'Sal',
   'Otra',
 ];
 
