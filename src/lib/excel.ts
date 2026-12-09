@@ -5,6 +5,9 @@ import {
   EXPENSE_CATEGORIES,
   type ExpenseCategory,
   type ExpenseRecord,
+  INCOME_CATEGORIES,
+  type IncomeCategory,
+  type IncomeRecord,
   type MilkRecord,
 } from '../types';
 import {createRecordId} from './storage';
@@ -140,6 +143,36 @@ export function buildExpensesWorkbookBlob(expenses: ExpenseRecord[]): Blob {
 
   const workbook = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(workbook, worksheet, 'Gastos Finca');
+
+  const arrayBuffer = XLSX.write(workbook, {
+    bookType: 'xlsx',
+    type: 'array',
+  }) as ArrayBuffer;
+
+  return new Blob([arrayBuffer], {type: EXCEL_MIME});
+}
+
+export function buildIncomesWorkbookBlob(incomes: IncomeRecord[]): Blob {
+  const sorted = [...incomes].sort((a, b) => {
+    const dateCompare = a.date.localeCompare(b.date);
+    if (dateCompare !== 0) return dateCompare;
+    return a.createdAt.localeCompare(b.createdAt);
+  });
+
+  const rows: Array<Array<string | number>> = [
+    ['Fecha', 'Ingreso', 'Valor ($)'],
+    ...sorted.map((item) => [
+      item.date,
+      item.concept,
+      Number(item.amount.toFixed(2)),
+    ]),
+  ];
+
+  const worksheet = XLSX.utils.aoa_to_sheet(rows);
+  worksheet['!cols'] = [{wch: 16}, {wch: 30}, {wch: 18}];
+
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, worksheet, 'Ingresos Finca');
 
   const arrayBuffer = XLSX.write(workbook, {
     bookType: 'xlsx',
@@ -319,6 +352,62 @@ export function parseExpensesWorkbookBuffer(
       (cat) => cat !== 'Otra' && cat.toLowerCase() === rawConcept.toLowerCase()
     );
     const category: ExpenseCategory = matchedCategory || 'Otra';
+
+    parsed.push({
+      id: createRecordId(),
+      date: isoDate,
+      category,
+      customName: matchedCategory ? undefined : rawConcept,
+      concept: rawConcept,
+      amount: Math.round(amountNum * 100) / 100,
+      createdAt: now,
+      updatedAt: now,
+    });
+  }
+
+  return parsed;
+}
+
+export function parseIncomesWorkbookBuffer(
+  buffer: ArrayBuffer
+): IncomeRecord[] {
+  const workbook = XLSX.read(buffer, {type: 'array', cellDates: true});
+  const firstSheetName = workbook.SheetNames[0];
+  if (!firstSheetName) return [];
+  const sheet = workbook.Sheets[firstSheetName];
+  const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
+    header: 1,
+    defval: '',
+  });
+
+  const now = new Date().toISOString();
+  const parsed: IncomeRecord[] = [];
+
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    if (!Array.isArray(row) || row.length < 3) continue;
+    const rawDate = row[0];
+    const rawConcept = String(row[1] ?? '').trim();
+    const rawAmount = row[2];
+
+    if (
+      i === 0 &&
+      String(rawDate).toLowerCase().includes('fecha') &&
+      rawConcept.toLowerCase().includes('ingreso')
+    ) {
+      continue;
+    }
+
+    const isoDate = normalizeExcelDate(rawDate);
+    const amountNum = Number(String(rawAmount).replace(',', '.').trim());
+    if (!isoDate || !rawConcept || Number.isNaN(amountNum) || amountNum <= 0) {
+      continue;
+    }
+
+    const matchedCategory = INCOME_CATEGORIES.find(
+      (cat) => cat !== 'Otro' && cat.toLowerCase() === rawConcept.toLowerCase()
+    );
+    const category: IncomeCategory = matchedCategory || 'Otro';
 
     parsed.push({
       id: createRecordId(),

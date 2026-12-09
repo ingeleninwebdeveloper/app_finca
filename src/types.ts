@@ -101,6 +101,42 @@ export interface LocalExpenseChange {
   updatedAt: string;
 }
 
+export type IncomeCategory =
+  | 'Venta de leche'
+  | 'Venta de animales'
+  | 'Venta de queso / derivados'
+  | 'Otro';
+
+export const INCOME_CATEGORIES: IncomeCategory[] = [
+  'Venta de leche',
+  'Venta de animales',
+  'Venta de queso / derivados',
+  'Otro',
+];
+
+export interface IncomeRecord {
+  id: string;
+  date: string; // YYYY-MM-DD
+  category: IncomeCategory;
+  customName?: string;
+  concept: string; // Nombre final mostrado y guardado en Excel
+  amount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface LocalIncomeChange {
+  id: string;
+  action: 'upsert' | 'delete';
+  date: string;
+  category: IncomeCategory;
+  customName?: string;
+  concept: string;
+  amount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface DriveSyncState {
   bridgeUrl?: string;
   folderId?: string;
@@ -117,14 +153,19 @@ export interface DriveSyncState {
   expensesFileId?: string;
   expensesWebViewLink?: string;
   expensesOwnerEmail?: string;
+  incomesFileId?: string;
+  incomesWebViewLink?: string;
+  incomesOwnerEmail?: string;
   lastMilkSyncAt?: string;
   lastCowsSyncAt?: string;
   lastCalvesSyncAt?: string;
   lastExpensesSyncAt?: string;
+  lastIncomesSyncAt?: string;
   milkPendingSync: boolean;
   cowsPendingSync: boolean;
   calvesPendingSync: boolean;
   expensesPendingSync: boolean;
+  incomesPendingSync: boolean;
 }
 
 export type UserRole = 'owner' | 'worker';
@@ -136,5 +177,7 @@ export type SyncTarget =
   | 'cows'
   | 'calves'
   | 'expenses'
+  | 'incomes'
+  | 'finances'
   | 'both'
   | 'all';

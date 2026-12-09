@@ -19,9 +19,12 @@ import type {
   DriveSyncState,
   ExpenseCategory,
   ExpenseRecord,
+  IncomeCategory,
+  IncomeRecord,
   LocalCalfChange,
   LocalCowChange,
   LocalExpenseChange,
+  LocalIncomeChange,
   LocalMilkChange,
   MilkRecord,
   SyncTarget,
@@ -31,11 +34,13 @@ import {
   clearLocalCalfChanges,
   clearLocalCowChanges,
   clearLocalExpenseChanges,
+  clearLocalIncomeChanges,
   clearLocalMilkChanges,
   createRecordId,
   loadLocalCalfChanges,
   loadLocalCowChanges,
   loadLocalExpenseChanges,
+  loadLocalIncomeChanges,
   loadLocalMilkChanges,
   loadSyncState,
   loadUserRole,
@@ -43,6 +48,7 @@ import {
   saveLocalCalfChanges,
   saveLocalCowChanges,
   saveLocalExpenseChanges,
+  saveLocalIncomeChanges,
   saveLocalMilkChanges,
   saveSyncState,
   saveUserRole,
@@ -53,10 +59,12 @@ import {
   buildCalvesWorkbookBlob,
   buildCowsWorkbookBlob,
   buildExpensesWorkbookBlob,
+  buildIncomesWorkbookBlob,
   buildMilkWorkbookBlob,
   parseCalvesWorkbookBuffer,
   parseCowsWorkbookBuffer,
   parseExpensesWorkbookBuffer,
+  parseIncomesWorkbookBuffer,
   parseMilkWorkbookBuffer,
   triggerLocalExcelDownload,
 } from './lib/excel';
@@ -77,6 +85,7 @@ import {
   EXPENSES_EXCEL_FILENAME,
   extractDriveFileId,
   grantWorkerEditPermission,
+  INCOMES_EXCEL_FILENAME,
   listDrivePermissions,
   MILK_EXCEL_FILENAME,
   resolveOrDiscoverDriveFile,
@@ -88,16 +97,19 @@ import {
   deleteCalfViaBridge,
   deleteCowViaBridge,
   deleteExpenseViaBridge,
+  deleteIncomeViaBridge,
   deleteMilkViaBridge,
   isValidAppsScriptUrl,
   pingBridge,
   readCalvesViaBridge,
   readCowsViaBridge,
   readExpensesViaBridge,
+  readIncomesViaBridge,
   readMilkViaBridge,
   syncCalvesViaBridge,
   syncCowsViaBridge,
   syncExpensesViaBridge,
+  syncIncomesViaBridge,
   syncMilkViaBridge,
 } from './lib/appsScriptBridge';
 import {useOnlineStatus} from './hooks/useOnlineStatus';
@@ -125,7 +137,9 @@ type DeleteIntent =
   | {kind: 'local-milk'; item: LocalMilkChange}
   | {kind: 'drive-milk'; item: MilkRecord}
   | {kind: 'local-expense'; item: LocalExpenseChange}
-  | {kind: 'drive-expense'; item: ExpenseRecord};
+  | {kind: 'drive-expense'; item: ExpenseRecord}
+  | {kind: 'local-income'; item: LocalIncomeChange}
+  | {kind: 'drive-income'; item: IncomeRecord};
 
 type ShareIntent =
   | {kind: 'grant-email'; email: string}
@@ -138,12 +152,15 @@ type PendingAction =
   | {kind: 'load-calves'}
   | {kind: 'load-milk'}
   | {kind: 'load-expenses'}
+  | {kind: 'load-incomes'}
+  | {kind: 'load-finances'}
   | {kind: 'discover'}
   | {kind: 'share'; intent: ShareIntent}
   | {kind: 'delete-drive-cow'; item: CowRecord}
   | {kind: 'delete-drive-calf'; item: CalfRecord}
   | {kind: 'delete-drive-milk'; item: MilkRecord}
-  | {kind: 'delete-drive-expense'; item: ExpenseRecord};
+  | {kind: 'delete-drive-expense'; item: ExpenseRecord}
+  | {kind: 'delete-drive-income'; item: IncomeRecord};
 
 function applyCowChangesToDriveList(
   baseDriveCows: CowRecord[],
@@ -355,6 +372,41 @@ function applyExpenseChangesToDriveList(
   return result;
 }
 
+function applyIncomeChangesToDriveList(
+  baseDriveIncomes: IncomeRecord[],
+  changes: LocalIncomeChange[]
+): IncomeRecord[] {
+  const result = [...baseDriveIncomes];
+
+  for (const change of changes) {
+    if (change.action === 'delete') {
+      const idx = result.findIndex(
+        (r) =>
+          r.date === change.date &&
+          r.concept.toLowerCase() === change.concept.toLowerCase() &&
+          Math.abs(r.amount - change.amount) < 0.01
+      );
+      if (idx !== -1) {
+        result.splice(idx, 1);
+      }
+      continue;
+    }
+
+    result.push({
+      id: change.id,
+      date: change.date,
+      category: change.category,
+      customName: change.customName,
+      concept: change.concept,
+      amount: change.amount,
+      createdAt: change.createdAt,
+      updatedAt: change.updatedAt,
+    });
+  }
+
+  return result;
+}
+
 export default function App() {
   const isOnline = useOnlineStatus();
 
@@ -381,6 +433,9 @@ export default function App() {
   const [localExpenseChanges, setLocalExpenseChanges] = useState<
     LocalExpenseChange[]
   >(() => loadLocalExpenseChanges());
+  const [localIncomeChanges, setLocalIncomeChanges] = useState<
+    LocalIncomeChange[]
+  >(() => loadLocalIncomeChanges());
   const [syncState, setSyncState] = useState<DriveSyncState>(() =>
     loadSyncState()
   );
@@ -403,6 +458,11 @@ export default function App() {
   const [driveExpensesLoaded, setDriveExpensesLoaded] =
     useState<boolean>(false);
   const [isLoadingDriveExpenses, setIsLoadingDriveExpenses] =
+    useState<boolean>(false);
+
+  const [driveIncomes, setDriveIncomes] = useState<IncomeRecord[]>([]);
+  const [driveIncomesLoaded, setDriveIncomesLoaded] = useState<boolean>(false);
+  const [isLoadingDriveIncomes, setIsLoadingDriveIncomes] =
     useState<boolean>(false);
 
   const [user, setUser] = useState<User | null>(null);
@@ -513,10 +573,11 @@ export default function App() {
         cowsWebViewLink: res.cowsUrl || prev.cowsWebViewLink,
         calvesWebViewLink: res.calvesUrl || prev.calvesWebViewLink,
         expensesWebViewLink: res.expensesUrl || prev.expensesWebViewLink,
+        incomesWebViewLink: res.incomesUrl || prev.incomesWebViewLink,
       }));
       showFeedback(
         'success',
-        'Conexión directa activada. Ya puedes subir leche, vacas, crías y gastos a Drive sin pedir cuenta ni autorización de Google.'
+        'Conexión directa activada. Ya puedes subir leche, vacas, crías, gastos e ingresos a Drive sin pedir cuenta ni autorización de Google.'
       );
     } catch (err) {
       showFeedback(
@@ -1132,6 +1193,179 @@ export default function App() {
     [isOnline, isWorkerMode, showFeedback, updateSyncState]
   );
 
+  // --- Extraer historial de ingresos desde Google Drive (solo Propietario) ---
+  const loadDriveIncomes = useCallback(
+    async (silentIfMissing = false) => {
+      if (isWorkerMode) return;
+      if (!isOnline) {
+        if (!silentIfMissing) {
+          showFeedback(
+            'info',
+            'Necesitas conexión a internet para consultar los ingresos en Google Drive.'
+          );
+        }
+        return;
+      }
+
+      const currentSync = loadSyncState();
+      if (currentSync.bridgeUrl) {
+        setIsLoadingDriveIncomes(true);
+        try {
+          const res = await readIncomesViaBridge(currentSync.bridgeUrl);
+          setDriveIncomes(res.records);
+          setDriveIncomesLoaded(true);
+          updateSyncState((prev) => ({
+            ...prev,
+            folderWebViewLink: res.folderUrl || prev.folderWebViewLink,
+            incomesWebViewLink: res.fileUrl || prev.incomesWebViewLink,
+          }));
+          if (!silentIfMissing) {
+            showFeedback(
+              'success',
+              `Se cargaron ${res.records.length} ingresos desde Google Drive.`
+            );
+          }
+        } catch (err) {
+          if (!silentIfMissing) {
+            showFeedback(
+              'error',
+              err instanceof Error
+                ? err.message
+                : 'No se pudo leer el archivo de ingresos desde Drive.'
+            );
+          }
+        } finally {
+          setIsLoadingDriveIncomes(false);
+        }
+        return;
+      }
+
+      const token = getAccessToken();
+      if (!token) {
+        if (!silentIfMissing) {
+          setAuthPromptAction({kind: 'load-incomes'});
+        }
+        return;
+      }
+
+      setIsLoadingDriveIncomes(true);
+      try {
+        const meta = await resolveOrDiscoverDriveFile({
+          accessToken: token,
+          filename: INCOMES_EXCEL_FILENAME,
+          existingFileId: currentSync.incomesFileId,
+        });
+
+        if (!meta) {
+          setDriveIncomes([]);
+          setDriveIncomesLoaded(true);
+          if (!silentIfMissing) {
+            showFeedback(
+              'info',
+              'Aún no existe el archivo de ingresos en Google Drive. Se creará cuando guardes y actualices el primer ingreso.'
+            );
+          }
+          return;
+        }
+
+        const buffer = await downloadDriveExcelBuffer(token, meta.id);
+        const extracted = parseIncomesWorkbookBuffer(buffer);
+        setDriveIncomes(extracted);
+        setDriveIncomesLoaded(true);
+
+        updateSyncState((prev) => ({
+          ...prev,
+          incomesFileId: meta.id,
+          incomesWebViewLink: meta.webViewLink || prev.incomesWebViewLink,
+          incomesOwnerEmail:
+            meta.owners?.[0]?.emailAddress || prev.incomesOwnerEmail,
+        }));
+
+        if (!silentIfMissing) {
+          showFeedback(
+            'success',
+            `Se cargaron ${extracted.length} ingresos desde Google Drive.`
+          );
+        }
+      } catch (err) {
+        if (err instanceof DriveAuthError) {
+          clearAccessToken();
+          setHasAccessToken(false);
+          if (!silentIfMissing) {
+            setAuthPromptAction({kind: 'load-incomes'});
+            showFeedback('error', err.message);
+          }
+        } else if (!silentIfMissing) {
+          showFeedback(
+            'error',
+            err instanceof Error
+              ? err.message
+              : 'No se pudo leer el archivo de ingresos desde Google Drive.'
+          );
+        }
+      } finally {
+        setIsLoadingDriveIncomes(false);
+      }
+    },
+    [isOnline, isWorkerMode, showFeedback, updateSyncState]
+  );
+
+  const loadDriveFinances = useCallback(
+    async (silentIfMissing = false) => {
+      if (isWorkerMode) return;
+      if (!isOnline) {
+        if (!silentIfMissing) {
+          showFeedback(
+            'info',
+            'Necesitas conexión a internet para consultar los gastos e ingresos en Google Drive.'
+          );
+        }
+        return;
+      }
+      const currentSync = loadSyncState();
+      if (!currentSync.bridgeUrl && !getAccessToken()) {
+        if (!silentIfMissing) {
+          setAuthPromptAction({kind: 'load-finances'});
+        }
+        return;
+      }
+      await Promise.all([
+        loadDriveExpenses(silentIfMissing),
+        loadDriveIncomes(silentIfMissing),
+      ]);
+    },
+    [
+      isOnline,
+      isWorkerMode,
+      loadDriveExpenses,
+      loadDriveIncomes,
+      showFeedback,
+    ]
+  );
+
+  // Cargar automáticamente leche desde Drive al entrar a "Leche Diaria" (Propietario)
+  useEffect(() => {
+    if (
+      !isWorkerMode &&
+      activeTab === 'leche' &&
+      (hasAccessToken || Boolean(syncState.bridgeUrl)) &&
+      isOnline &&
+      !driveMilkLoaded &&
+      !isLoadingDriveMilk
+    ) {
+      void loadDriveMilk(true);
+    }
+  }, [
+    activeTab,
+    driveMilkLoaded,
+    hasAccessToken,
+    isLoadingDriveMilk,
+    isOnline,
+    isWorkerMode,
+    loadDriveMilk,
+    syncState.bridgeUrl,
+  ]);
+
   // Cargar automáticamente vacas y crías desde Drive al entrar a "Vacas" solo en modo Propietario
   useEffect(() => {
     if (
@@ -1158,6 +1392,41 @@ export default function App() {
     isWorkerMode,
     loadDriveCalves,
     loadDriveCows,
+    syncState.bridgeUrl,
+  ]);
+
+  // Cargar automáticamente gastos, ingresos y leche mensual desde Drive al entrar a "Gastos" (Propietario)
+  useEffect(() => {
+    if (
+      !isWorkerMode &&
+      activeTab === 'gastos' &&
+      (hasAccessToken || Boolean(syncState.bridgeUrl)) &&
+      isOnline
+    ) {
+      if (!driveExpensesLoaded && !isLoadingDriveExpenses) {
+        void loadDriveExpenses(true);
+      }
+      if (!driveIncomesLoaded && !isLoadingDriveIncomes) {
+        void loadDriveIncomes(true);
+      }
+      if (!driveMilkLoaded && !isLoadingDriveMilk) {
+        void loadDriveMilk(true);
+      }
+    }
+  }, [
+    activeTab,
+    driveExpensesLoaded,
+    driveIncomesLoaded,
+    driveMilkLoaded,
+    hasAccessToken,
+    isLoadingDriveExpenses,
+    isLoadingDriveIncomes,
+    isLoadingDriveMilk,
+    isOnline,
+    isWorkerMode,
+    loadDriveExpenses,
+    loadDriveIncomes,
+    loadDriveMilk,
     syncState.bridgeUrl,
   ]);
 
@@ -1490,6 +1759,76 @@ export default function App() {
       input.localId
         ? `Gasto "${input.concept}" actualizado en el celular.`
         : `Gasto "${input.concept}" guardado en el almacenamiento interno del celular.`
+    );
+  };
+
+  // --- Operaciones locales de Ingresos (solo Propietario) ---
+  const queueIncomeChangeLocally = useCallback(
+    (input: {
+      localId?: string;
+      date: string;
+      category: IncomeCategory;
+      customName?: string;
+      concept: string;
+      amount: number;
+    }) => {
+      if (isWorkerMode) return;
+      const now = new Date().toISOString();
+      setLocalIncomeChanges((prev) => {
+        const next: LocalIncomeChange[] = input.localId
+          ? prev.map((item) =>
+              item.id === input.localId
+                ? {
+                    ...item,
+                    date: input.date,
+                    category: input.category,
+                    customName: input.customName,
+                    concept: input.concept,
+                    amount: input.amount,
+                    updatedAt: now,
+                  }
+                : item
+            )
+          : [
+              {
+                id: createRecordId(),
+                action: 'upsert',
+                date: input.date,
+                category: input.category,
+                customName: input.customName,
+                concept: input.concept,
+                amount: input.amount,
+                createdAt: now,
+                updatedAt: now,
+              },
+              ...prev,
+            ];
+        saveLocalIncomeChanges(next);
+        return next;
+      });
+
+      updateSyncState((prev) => ({
+        ...prev,
+        incomesPendingSync: true,
+      }));
+    },
+    [isWorkerMode, updateSyncState]
+  );
+
+  const handleSaveIncomeLocalOnly = (input: {
+    localId?: string;
+    date: string;
+    category: IncomeCategory;
+    customName?: string;
+    concept: string;
+    amount: number;
+  }) => {
+    queueIncomeChangeLocally(input);
+    showFeedback(
+      'success',
+      input.localId
+        ? `Ingreso "${input.concept}" actualizado en el celular.`
+        : `Ingreso "${input.concept}" guardado en el almacenamiento interno del celular.`
     );
   };
 
@@ -1945,6 +2284,118 @@ export default function App() {
     }
   };
 
+  const executeImmediateDriveIncomeDelete = async (record: IncomeRecord) => {
+    if (isWorkerMode) return;
+    const currentSync = loadSyncState();
+    if (currentSync.bridgeUrl) {
+      setIsSyncing(true);
+      try {
+        await deleteIncomeViaBridge(currentSync.bridgeUrl, record);
+        setDriveIncomes((prev) => {
+          const next = [...prev];
+          const idx = next.findIndex(
+            (r) =>
+              r.date === record.date &&
+              r.concept.toLowerCase() === record.concept.toLowerCase() &&
+              Math.abs(r.amount - record.amount) < 0.01
+          );
+          if (idx !== -1) next.splice(idx, 1);
+          return next;
+        });
+        setDriveIncomesLoaded(true);
+        updateSyncState((prev) => ({
+          ...prev,
+          lastIncomesSyncAt: new Date().toISOString(),
+        }));
+        showFeedback(
+          'success',
+          `Se eliminó el ingreso "${record.concept}" en Google Drive.`
+        );
+      } catch (err) {
+        showFeedback(
+          'error',
+          err instanceof Error
+            ? err.message
+            : 'No se pudo eliminar el ingreso en Google Drive.'
+        );
+      } finally {
+        setIsSyncing(false);
+      }
+      return;
+    }
+
+    const token = getAccessToken();
+    if (!token) {
+      setAuthPromptAction({kind: 'delete-drive-income', item: record});
+      return;
+    }
+
+    setIsSyncing(true);
+    try {
+      const meta = await resolveOrDiscoverDriveFile({
+        accessToken: token,
+        filename: INCOMES_EXCEL_FILENAME,
+        existingFileId: currentSync.incomesFileId,
+      });
+
+      const latestDriveIncomes = meta
+        ? parseIncomesWorkbookBuffer(
+            await downloadDriveExcelBuffer(token, meta.id)
+          )
+        : [...driveIncomes];
+
+      const idx = latestDriveIncomes.findIndex(
+        (r) =>
+          r.date === record.date &&
+          r.concept.toLowerCase() === record.concept.toLowerCase() &&
+          Math.abs(r.amount - record.amount) < 0.01
+      );
+      if (idx !== -1) {
+        latestDriveIncomes.splice(idx, 1);
+      }
+
+      const blob = buildIncomesWorkbookBlob(latestDriveIncomes);
+      const updatedFile = await syncExcelToGoogleDrive({
+        accessToken: token,
+        filename: INCOMES_EXCEL_FILENAME,
+        blob,
+        existingFileId: meta?.id || currentSync.incomesFileId,
+      });
+
+      setDriveIncomes(latestDriveIncomes);
+      setDriveIncomesLoaded(true);
+
+      updateSyncState((prev) => ({
+        ...prev,
+        incomesFileId: updatedFile.id,
+        incomesWebViewLink:
+          updatedFile.webViewLink || prev.incomesWebViewLink,
+        lastIncomesSyncAt: new Date().toISOString(),
+      }));
+
+      showFeedback(
+        'success',
+        `Se eliminó el ingreso "${record.concept}" del archivo Excel en Google Drive.`
+      );
+    } catch (err) {
+      if (err instanceof DriveAuthError) {
+        clearAccessToken();
+        setHasAccessToken(false);
+        setAuthPromptAction({kind: 'delete-drive-income', item: record});
+        showFeedback('error', err.message);
+      } else {
+        showFeedback(
+          'error',
+          err instanceof Error
+            ? err.message
+            : 'No se pudo eliminar el ingreso en Google Drive.'
+        );
+      }
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
   const handleConfirmDelete = () => {
     if (!deleteIntent) return;
     const intent = deleteIntent;
@@ -2107,6 +2558,20 @@ export default function App() {
       return;
     }
 
+    if (intent.kind === 'local-income') {
+      setLocalIncomeChanges((prev) => {
+        const next = prev.filter((r) => r.id !== intent.item.id);
+        saveLocalIncomeChanges(next);
+        updateSyncState((s) => ({...s, incomesPendingSync: next.length > 0}));
+        return next;
+      });
+      showFeedback(
+        'info',
+        `Ingreso pendiente "${intent.item.concept}" eliminado del celular.`
+      );
+      return;
+    }
+
     if (intent.kind === 'drive-expense') {
       if (isOnline && hasSyncChannel) {
         void executeImmediateDriveExpenseDelete(intent.item);
@@ -2134,6 +2599,38 @@ export default function App() {
         showFeedback(
           'info',
           'Eliminación de gasto guardada en el celular para aplicarla en Drive al conectar.'
+        );
+      }
+      return;
+    }
+
+    if (intent.kind === 'drive-income') {
+      if (isOnline && hasSyncChannel) {
+        void executeImmediateDriveIncomeDelete(intent.item);
+      } else {
+        const now = new Date().toISOString();
+        setLocalIncomeChanges((prev) => {
+          const next: LocalIncomeChange[] = [
+            ...prev,
+            {
+              id: createRecordId(),
+              action: 'delete',
+              date: intent.item.date,
+              category: intent.item.category,
+              customName: intent.item.customName,
+              concept: intent.item.concept,
+              amount: intent.item.amount,
+              createdAt: now,
+              updatedAt: now,
+            },
+          ];
+          saveLocalIncomeChanges(next);
+          return next;
+        });
+        updateSyncState((s) => ({...s, incomesPendingSync: true}));
+        showFeedback(
+          'info',
+          'Eliminación de ingreso guardada en el celular para aplicarla en Drive al conectar.'
         );
       }
     }
@@ -2197,19 +2694,51 @@ export default function App() {
     initiateDriveSync('calves');
   };
 
-  const handleSaveAndUpdateExpenses = (input?: {
+  const handleSaveAndUpdateFinances = (input?: {
+    kind: 'expense' | 'income';
     localId?: string;
     date: string;
-    category: ExpenseCategory;
+    category: ExpenseCategory | IncomeCategory;
     customName?: string;
     concept: string;
     amount: number;
   }) => {
     if (isWorkerMode) return;
+    const hasPendingExp = loadLocalExpenseChanges().length > 0;
+    const hasPendingInc = loadLocalIncomeChanges().length > 0;
+
     if (input) {
-      queueExpenseChangeLocally(input);
+      if (input.kind === 'expense') {
+        queueExpenseChangeLocally({
+          localId: input.localId,
+          date: input.date,
+          category: input.category as ExpenseCategory,
+          customName: input.customName,
+          concept: input.concept,
+          amount: input.amount,
+        });
+        initiateDriveSync(hasPendingInc ? 'finances' : 'expenses');
+      } else {
+        queueIncomeChangeLocally({
+          localId: input.localId,
+          date: input.date,
+          category: input.category as IncomeCategory,
+          customName: input.customName,
+          concept: input.concept,
+          amount: input.amount,
+        });
+        initiateDriveSync(hasPendingExp ? 'finances' : 'incomes');
+      }
+      return;
     }
-    initiateDriveSync('expenses');
+
+    if (hasPendingExp && hasPendingInc) {
+      initiateDriveSync('finances');
+    } else if (hasPendingInc) {
+      initiateDriveSync('incomes');
+    } else {
+      initiateDriveSync('expenses');
+    }
   };
 
   const handleExecuteDriveSync = async () => {
@@ -2237,7 +2766,11 @@ export default function App() {
       const syncCalves =
         target === 'calves' || target === 'both' || target === 'all';
       const syncExpenses =
-        !isWorkerMode && (target === 'expenses' || target === 'all');
+        !isWorkerMode &&
+        (target === 'expenses' || target === 'finances' || target === 'all');
+      const syncIncomes =
+        !isWorkerMode &&
+        (target === 'incomes' || target === 'finances' || target === 'all');
 
       let skippedDuplicates: string[] = [];
 
@@ -2248,6 +2781,7 @@ export default function App() {
         let bridgeCowsUrl = latestSync.cowsWebViewLink;
         let bridgeCalvesUrl = latestSync.calvesWebViewLink;
         let bridgeExpensesUrl = latestSync.expensesWebViewLink;
+        let bridgeIncomesUrl = latestSync.incomesWebViewLink;
 
         if (syncMilk) {
           const pendingMilk = loadLocalMilkChanges();
@@ -2352,6 +2886,25 @@ export default function App() {
           }
         }
 
+        if (syncIncomes) {
+          const pendingIncomes = loadLocalIncomeChanges();
+          const res = await syncIncomesViaBridge(bridgeUrl, pendingIncomes);
+          if (res.folderUrl) bridgeFolderUrl = res.folderUrl;
+          if (res.fileUrl) bridgeIncomesUrl = res.fileUrl;
+          clearLocalIncomeChanges();
+          setLocalIncomeChanges([]);
+          try {
+            const refreshed = await readIncomesViaBridge(bridgeUrl);
+            setDriveIncomes(refreshed.records);
+            setDriveIncomesLoaded(true);
+          } catch {
+            setDriveIncomes((prev) =>
+              applyIncomeChangesToDriveList(prev, pendingIncomes)
+            );
+            setDriveIncomesLoaded(true);
+          }
+        }
+
         const nextState: DriveSyncState = {
           ...latestSync,
           folderWebViewLink: bridgeFolderUrl,
@@ -2359,6 +2912,7 @@ export default function App() {
           cowsWebViewLink: bridgeCowsUrl,
           calvesWebViewLink: bridgeCalvesUrl,
           expensesWebViewLink: bridgeExpensesUrl,
+          incomesWebViewLink: bridgeIncomesUrl,
           ...(syncMilk
             ? {lastMilkSyncAt: nowISO, milkPendingSync: false}
             : {}),
@@ -2370,6 +2924,9 @@ export default function App() {
             : {}),
           ...(syncExpenses
             ? {lastExpensesSyncAt: nowISO, expensesPendingSync: false}
+            : {}),
+          ...(syncIncomes
+            ? {lastIncomesSyncAt: nowISO, incomesPendingSync: false}
             : {}),
         };
         setSyncState(nextState);
@@ -2403,6 +2960,16 @@ export default function App() {
             'success',
             'Gastos actualizados en Drive sin pedir cuenta Google y borrados del celular.'
           );
+        } else if (target === 'incomes') {
+          showFeedback(
+            'success',
+            'Ingresos actualizados en Drive sin pedir cuenta Google y borrados del celular.'
+          );
+        } else if (target === 'finances') {
+          showFeedback(
+            'success',
+            'Gastos e ingresos actualizados en Drive sin pedir cuenta Google y borrados del celular.'
+          );
         } else {
           showFeedback(
             'success',
@@ -2425,11 +2992,15 @@ export default function App() {
       let updatedExpensesResult: Awaited<
         ReturnType<typeof syncExcelToGoogleDrive>
       > | null = null;
+      let updatedIncomesResult: Awaited<
+        ReturnType<typeof syncExcelToGoogleDrive>
+      > | null = null;
 
       let finalMilkList: MilkRecord[] | null = null;
       let finalCowsList: CowRecord[] | null = null;
       let finalCalvesList: CalfRecord[] | null = null;
       let finalExpensesList: ExpenseRecord[] | null = null;
+      let finalIncomesList: IncomeRecord[] | null = null;
 
       if (syncMilk && token) {
         const pendingMilk = loadLocalMilkChanges();
@@ -2604,11 +3175,53 @@ export default function App() {
         setDriveExpensesLoaded(true);
       }
 
+      if (syncIncomes && token) {
+        const pendingIncomes = loadLocalIncomeChanges();
+        const existingIncomesMeta = await resolveOrDiscoverDriveFile({
+          accessToken: token,
+          filename: INCOMES_EXCEL_FILENAME,
+          existingFileId: latestSync.incomesFileId,
+        });
+
+        let baseDriveIncomes: IncomeRecord[] = [];
+        if (existingIncomesMeta) {
+          try {
+            const buffer = await downloadDriveExcelBuffer(
+              token,
+              existingIncomesMeta.id
+            );
+            baseDriveIncomes = parseIncomesWorkbookBuffer(buffer);
+          } catch {
+            baseDriveIncomes = [];
+          }
+        }
+
+        finalIncomesList = applyIncomeChangesToDriveList(
+          baseDriveIncomes,
+          pendingIncomes
+        );
+        const incomesBlob = buildIncomesWorkbookBlob(finalIncomesList);
+
+        updatedIncomesResult = await syncExcelToGoogleDrive({
+          accessToken: token,
+          filename: INCOMES_EXCEL_FILENAME,
+          blob: incomesBlob,
+          existingFileId:
+            existingIncomesMeta?.id || latestSync.incomesFileId,
+        });
+
+        clearLocalIncomeChanges();
+        setLocalIncomeChanges([]);
+        setDriveIncomes(finalIncomesList);
+        setDriveIncomesLoaded(true);
+      }
+
       const resolvedFolder =
         updatedCowsResult?.folder ||
         updatedCalvesResult?.folder ||
         updatedMilkResult?.folder ||
-        updatedExpensesResult?.folder;
+        updatedExpensesResult?.folder ||
+        updatedIncomesResult?.folder;
 
       const nextState: DriveSyncState = {
         ...latestSync,
@@ -2663,6 +3276,17 @@ export default function App() {
               expensesPendingSync: false,
             }
           : {}),
+        ...(updatedIncomesResult
+          ? {
+              incomesFileId: updatedIncomesResult.id,
+              incomesWebViewLink: updatedIncomesResult.webViewLink,
+              incomesOwnerEmail:
+                updatedIncomesResult.owners?.[0]?.emailAddress ||
+                latestSync.incomesOwnerEmail,
+              lastIncomesSyncAt: nowISO,
+              incomesPendingSync: false,
+            }
+          : {}),
       };
 
       setSyncState(nextState);
@@ -2699,6 +3323,16 @@ export default function App() {
         showFeedback(
           'success',
           `Archivo "${EXPENSES_EXCEL_FILENAME}" actualizado en Drive y gastos borrados de la memoria del celular.`
+        );
+      } else if (target === 'incomes') {
+        showFeedback(
+          'success',
+          `Archivo "${INCOMES_EXCEL_FILENAME}" actualizado en Drive y ingresos borrados de la memoria del celular.`
+        );
+      } else if (target === 'finances') {
+        showFeedback(
+          'success',
+          'Gastos e ingresos actualizados en Drive y borrados de la memoria del celular.'
         );
       } else {
         showFeedback(
@@ -2983,6 +3617,8 @@ export default function App() {
     setDriveMilkLoaded(false);
     setDriveExpenses([]);
     setDriveExpensesLoaded(false);
+    setDriveIncomes([]);
+    setDriveIncomesLoaded(false);
     showFeedback(
       'info',
       'Perfil de Trabajador activo: solo registro de leche diaria y animales.'
@@ -3019,6 +3655,10 @@ export default function App() {
           void loadDriveMilk(false);
         } else if (continueAction?.kind === 'load-expenses' && !isWorkerMode) {
           void loadDriveExpenses(false);
+        } else if (continueAction?.kind === 'load-incomes' && !isWorkerMode) {
+          void loadDriveIncomes(false);
+        } else if (continueAction?.kind === 'load-finances' && !isWorkerMode) {
+          void loadDriveFinances(false);
         } else if (continueAction?.kind === 'discover' && !isWorkerMode) {
           void executeDiscoverSharedFiles();
         } else if (continueAction?.kind === 'share' && !isWorkerMode) {
@@ -3040,6 +3680,11 @@ export default function App() {
           !isWorkerMode
         ) {
           void executeImmediateDriveExpenseDelete(continueAction.item);
+        } else if (
+          continueAction?.kind === 'delete-drive-income' &&
+          !isWorkerMode
+        ) {
+          void executeImmediateDriveIncomeDelete(continueAction.item);
         } else {
           showFeedback(
             'success',
@@ -3072,6 +3717,8 @@ export default function App() {
     setDriveMilkLoaded(false);
     setDriveExpenses([]);
     setDriveExpensesLoaded(false);
+    setDriveIncomes([]);
+    setDriveIncomesLoaded(false);
     showFeedback('info', 'Sesión de Google Drive cerrada.');
   };
 
@@ -3132,6 +3779,20 @@ export default function App() {
     );
   };
 
+  const handleDownloadIncomesExcel = () => {
+    if (isWorkerMode) return;
+    const combined = applyIncomeChangesToDriveList(
+      driveIncomes,
+      localIncomeChanges
+    );
+    const blob = buildIncomesWorkbookBlob(combined);
+    triggerLocalExcelDownload(blob, INCOMES_EXCEL_FILENAME);
+    showFeedback(
+      'success',
+      `Excel "${INCOMES_EXCEL_FILENAME}" descargado en el dispositivo.`
+    );
+  };
+
   const todayISO = getTodayLocalISO();
   const todayLiters = [
     ...(isWorkerMode ? [] : driveMilkRecords),
@@ -3149,7 +3810,8 @@ export default function App() {
     localMilkChanges.length > 0 ||
     localCowChanges.length > 0 ||
     localCalfChanges.length > 0 ||
-    (!isWorkerMode && localExpenseChanges.length > 0);
+    (!isWorkerMode &&
+      (localExpenseChanges.length > 0 || localIncomeChanges.length > 0));
 
   const confirmSyncDetails = (() => {
     if (!pendingSyncTarget) return [];
@@ -3189,10 +3851,22 @@ export default function App() {
     }
     if (
       !isWorkerMode &&
-      (pendingSyncTarget === 'expenses' || pendingSyncTarget === 'all')
+      (pendingSyncTarget === 'expenses' ||
+        pendingSyncTarget === 'finances' ||
+        pendingSyncTarget === 'all')
     ) {
       lines.push(
         `${EXPENSES_EXCEL_FILENAME} — ${localExpenseChanges.length} gasto(s) pendiente(s) por subir y limpiar del celular`
+      );
+    }
+    if (
+      !isWorkerMode &&
+      (pendingSyncTarget === 'incomes' ||
+        pendingSyncTarget === 'finances' ||
+        pendingSyncTarget === 'all')
+    ) {
+      lines.push(
+        `${INCOMES_EXCEL_FILENAME} — ${localIncomeChanges.length} ingreso(s) pendiente(s) por subir y limpiar del celular`
       );
     }
     return lines;
@@ -3264,6 +3938,14 @@ export default function App() {
         )} del día ${deleteIntent.item.date}.`,
       };
     }
+    if (deleteIntent.kind === 'local-income') {
+      return {
+        title: `¿Eliminar ingreso pendiente "${deleteIntent.item.concept}"?`,
+        description: `Se eliminará de la memoria del celular el ingreso de $${deleteIntent.item.amount.toLocaleString(
+          'es-CO'
+        )} del día ${deleteIntent.item.date}.`,
+      };
+    }
     if (deleteIntent.kind === 'drive-cow') {
       return {
         title: `¿Eliminar a "${deleteIntent.item.name}"?`,
@@ -3285,6 +3967,16 @@ export default function App() {
         title: `¿Eliminar gasto "${deleteIntent.item.concept}" de Drive?`,
         description: canSyncNow
           ? `Se eliminará el gasto de $${deleteIntent.item.amount.toLocaleString(
+              'es-CO'
+            )} del ${deleteIntent.item.date} en Google Drive.`
+          : 'La eliminación quedará guardada en el celular para aplicarse en Drive cuando te conectes.',
+      };
+    }
+    if (deleteIntent.kind === 'drive-income') {
+      return {
+        title: `¿Eliminar ingreso "${deleteIntent.item.concept}" de Drive?`,
+        description: canSyncNow
+          ? `Se eliminará el ingreso de $${deleteIntent.item.amount.toLocaleString(
               'es-CO'
             )} del ${deleteIntent.item.date} en Google Drive.`
           : 'La eliminación quedará guardada en el celular para aplicarse en Drive cuando te conectes.',
@@ -3603,23 +4295,39 @@ export default function App() {
 
         {!isWorkerMode && activeTab === 'gastos' && (
           <ExpensesSection
-            localChanges={localExpenseChanges}
-            driveRecords={driveExpenses}
-            driveLoaded={driveExpensesLoaded}
-            isLoadingDrive={isLoadingDriveExpenses}
+            localExpenseChanges={localExpenseChanges}
+            driveExpenses={driveExpenses}
+            driveExpensesLoaded={driveExpensesLoaded}
+            isLoadingDriveExpenses={isLoadingDriveExpenses}
+            localIncomeChanges={localIncomeChanges}
+            driveIncomes={driveIncomes}
+            driveIncomesLoaded={driveIncomesLoaded}
+            isLoadingDriveIncomes={isLoadingDriveIncomes}
+            milkRecords={applyMilkChangesToDriveList(
+              driveMilkRecords,
+              localMilkChanges
+            )}
             syncState={syncState}
             isOnline={isOnline}
             isSyncing={isSyncing}
-            onSaveLocal={handleSaveExpenseLocalOnly}
-            onSaveAndUpdateDrive={handleSaveAndUpdateExpenses}
-            onDeleteLocalChange={(change) =>
+            onSaveLocalExpense={handleSaveExpenseLocalOnly}
+            onSaveLocalIncome={handleSaveIncomeLocalOnly}
+            onSaveAndUpdateFinances={handleSaveAndUpdateFinances}
+            onDeleteLocalExpense={(change) =>
               setDeleteIntent({kind: 'local-expense', item: change})
             }
-            onDeleteDriveRecord={(record) =>
+            onDeleteDriveExpense={(record) =>
               setDeleteIntent({kind: 'drive-expense', item: record})
             }
-            onLoadDriveExpenses={() => void loadDriveExpenses(false)}
-            onDownloadLocalExcel={handleDownloadExpensesExcel}
+            onDeleteLocalIncome={(change) =>
+              setDeleteIntent({kind: 'local-income', item: change})
+            }
+            onDeleteDriveIncome={(record) =>
+              setDeleteIntent({kind: 'drive-income', item: record})
+            }
+            onLoadDriveFinances={() => void loadDriveFinances(false)}
+            onDownloadExpensesExcel={handleDownloadExpensesExcel}
+            onDownloadIncomesExcel={handleDownloadIncomesExcel}
           />
         )}
 
@@ -3637,6 +4345,7 @@ export default function App() {
             cows={localCowChanges}
             calves={localCalfChanges}
             expenses={localExpenseChanges}
+            incomes={localIncomeChanges}
             syncState={syncState}
             permissions={permissions}
             canManageSharing={canManageSharing}
@@ -3651,11 +4360,14 @@ export default function App() {
               else if (target === 'cows') void loadDriveCows(false);
               else if (target === 'calves') void loadDriveCalves(false);
               else if (target === 'expenses') void loadDriveExpenses(false);
+              else if (target === 'incomes') void loadDriveIncomes(false);
+              else if (target === 'finances') void loadDriveFinances(false);
               else {
                 void loadDriveMilk(false);
                 void loadDriveCows(false);
                 void loadDriveCalves(false);
                 void loadDriveExpenses(false);
+                void loadDriveIncomes(false);
               }
             }}
             onDiscoverSharedFiles={() => void executeDiscoverSharedFiles()}
@@ -3676,6 +4388,7 @@ export default function App() {
             onDownloadCowsExcel={handleDownloadCowsExcel}
             onDownloadCalvesExcel={handleDownloadCalvesExcel}
             onDownloadExpensesExcel={handleDownloadExpensesExcel}
+            onDownloadIncomesExcel={handleDownloadIncomesExcel}
           />
         )}
       </main>

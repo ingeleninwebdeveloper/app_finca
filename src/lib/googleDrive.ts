@@ -2,6 +2,7 @@ export const MILK_EXCEL_FILENAME = 'Finca_El_Retiro_Leche.xlsx';
 export const COWS_EXCEL_FILENAME = 'Finca_El_Retiro_Vacas.xlsx';
 export const CALVES_EXCEL_FILENAME = 'Finca_El_Retiro_Crias.xlsx';
 export const EXPENSES_EXCEL_FILENAME = 'Finca_El_Retiro_Gastos.xlsx';
+export const INCOMES_EXCEL_FILENAME = 'Finca_El_Retiro_Ingresos.xlsx';
 
 const EXCEL_MIME =
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';

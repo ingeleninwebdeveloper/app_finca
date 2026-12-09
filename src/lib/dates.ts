@@ -45,3 +45,20 @@ export function describeDaysSince(isoDate: string): string {
   if (diffDays === -1) return 'Mañana';
   return `En ${Math.abs(diffDays)} días`;
 }
+
+export function getCurrentYearMonth(): string {
+  return getTodayLocalISO().slice(0, 7);
+}
+
+export function formatMonthYearSpanish(yearMonth: string): string {
+  if (!yearMonth || !/^\d{4}-\d{2}$/.test(yearMonth)) {
+    return yearMonth || 'Sin mes';
+  }
+  const [year, month] = yearMonth.split('-').map(Number);
+  const date = new Date(year, month - 1, 1);
+  const formatted = new Intl.DateTimeFormat('es-CO', {
+    month: 'long',
+    year: 'numeric',
+  }).format(date);
+  return formatted.charAt(0).toUpperCase() + formatted.slice(1);
+}

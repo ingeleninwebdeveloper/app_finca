@@ -3,6 +3,7 @@ import type {
   LocalCalfChange,
   LocalCowChange,
   LocalExpenseChange,
+  LocalIncomeChange,
   LocalMilkChange,
   UserRole,
 } from '../types';
@@ -11,6 +12,7 @@ const COWS_KEY = 'finca_el_retiro_cows_v1';
 const CALVES_KEY = 'finca_el_retiro_calves_v1';
 const MILK_KEY = 'finca_el_retiro_milk_v1';
 const EXPENSES_KEY = 'finca_el_retiro_expenses_v1';
+const INCOMES_KEY = 'finca_el_retiro_incomes_v1';
 const SYNC_KEY = 'finca_el_retiro_sync_v1';
 const ROLE_KEY = 'finca_el_retiro_role_v1';
 
@@ -21,6 +23,7 @@ const DEFAULT_SYNC_STATE: DriveSyncState = {
   cowsPendingSync: false,
   calvesPendingSync: false,
   expensesPendingSync: false,
+  incomesPendingSync: false,
 };
 
 export function createRecordId(): string {
@@ -136,6 +139,33 @@ export function saveLocalExpenseChanges(changes: LocalExpenseChange[]): void {
 
 export function clearLocalExpenseChanges(): void {
   localStorage.removeItem(EXPENSES_KEY);
+}
+
+export function loadLocalIncomeChanges(): LocalIncomeChange[] {
+  try {
+    const raw = localStorage.getItem(INCOMES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.map((item) => ({
+      ...item,
+      action: item.action === 'delete' ? 'delete' : 'upsert',
+    }));
+  } catch {
+    return [];
+  }
+}
+
+export function saveLocalIncomeChanges(changes: LocalIncomeChange[]): void {
+  if (changes.length === 0) {
+    localStorage.removeItem(INCOMES_KEY);
+    return;
+  }
+  localStorage.setItem(INCOMES_KEY, JSON.stringify(changes));
+}
+
+export function clearLocalIncomeChanges(): void {
+  localStorage.removeItem(INCOMES_KEY);
 }
 
 export function loadSyncState(): DriveSyncState {

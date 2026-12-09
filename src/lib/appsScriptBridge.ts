@@ -3,13 +3,16 @@ import type {
   CowRecord,
   ExpenseCategory,
   ExpenseRecord,
+  IncomeCategory,
+  IncomeRecord,
   LocalCalfChange,
   LocalCowChange,
   LocalExpenseChange,
+  LocalIncomeChange,
   LocalMilkChange,
   MilkRecord,
 } from '../types';
-import {EXPENSE_CATEGORIES} from '../types';
+import {EXPENSE_CATEGORIES, INCOME_CATEGORIES} from '../types';
 import {createRecordId, OWNER_ACCESS_CODE} from './storage';
 
 export const APPS_SCRIPT_TEMPLATE = `// Código para Google Apps Script — Finca El Retiro
@@ -21,6 +24,7 @@ var MILK_SHEET_NAME = 'Finca_El_Retiro_Leche';
 var COWS_SHEET_NAME = 'Finca_El_Retiro_Vacas';
 var CALVES_SHEET_NAME = 'Finca_El_Retiro_Crias';
 var EXPENSES_SHEET_NAME = 'Finca_El_Retiro_Gastos';
+var INCOMES_SHEET_NAME = 'Finca_El_Retiro_Ingresos';
 var OWNER_CODE = '${OWNER_ACCESS_CODE}';
 
 function normalizeText(value) {
@@ -89,13 +93,15 @@ function doPost(e) {
       var cowsInfo = getOrCreateSheet(folder, COWS_SHEET_NAME, ['Nombre de la Vaca', 'Última Fecha de Parto']);
       var calvesInfo = getOrCreateSheet(folder, CALVES_SHEET_NAME, ['Nombre de la Cría', 'Fecha de Nacimiento', 'Madre']);
       var expInfo = getOrCreateSheet(folder, EXPENSES_SHEET_NAME, ['Fecha', 'Gasto', 'Valor ($)']);
+      var incInfo = getOrCreateSheet(folder, INCOMES_SHEET_NAME, ['Fecha', 'Ingreso', 'Valor ($)']);
       return jsonOut({
         ok: true,
         folderUrl: folder.getUrl(),
         milkUrl: milkInfo.ss.getUrl(),
         cowsUrl: cowsInfo.ss.getUrl(),
         calvesUrl: calvesInfo.ss.getUrl(),
-        expensesUrl: expInfo.ss.getUrl()
+        expensesUrl: expInfo.ss.getUrl(),
+        incomesUrl: incInfo.ss.getUrl()
       });
     }
 
@@ -278,6 +284,34 @@ function doPost(e) {
       return jsonOut({ ok: true, fileUrl: expRes.ss.getUrl(), folderUrl: folder.getUrl() });
     }
 
+    if (action === 'sync_incomes') {
+      var incRes = getOrCreateSheet(folder, INCOMES_SHEET_NAME, ['Fecha', 'Ingreso', 'Valor ($)']);
+      var iSheet = incRes.sheet;
+      var iChanges = payload.changes || [];
+      for (var ii = 0; ii < iChanges.length; ii++) {
+        var ic = iChanges[ii];
+        if (ic.action === 'delete') {
+          var iRows = iSheet.getDataRange().getValues();
+          for (var ir = 1; ir < iRows.length; ir++) {
+            if (
+              formatDateCell(iRows[ir][0]) === ic.date &&
+              String(iRows[ir][1]).toLowerCase() === String(ic.concept).toLowerCase() &&
+              Math.abs(Number(iRows[ir][2]) - Number(ic.amount)) < 0.01
+            ) {
+              iSheet.deleteRow(ir + 1);
+              break;
+            }
+          }
+        } else {
+          var iNext = iSheet.getLastRow() + 1;
+          iSheet.getRange(iNext, 1).setNumberFormat('@').setValue(String(ic.date || ''));
+          iSheet.getRange(iNext, 2).setValue(String(ic.concept || ''));
+          iSheet.getRange(iNext, 3).setValue(Number(ic.amount || 0));
+        }
+      }
+      return jsonOut({ ok: true, fileUrl: incRes.ss.getUrl(), folderUrl: folder.getUrl() });
+    }
+
     if (action === 'read_milk') {
       var rm = getOrCreateSheet(folder, MILK_SHEET_NAME, ['Fecha', 'Litros de Leche']);
       var rmVals = rm.sheet.getDataRange().getValues();
@@ -328,6 +362,21 @@ function doPost(e) {
         }
       }
       return jsonOut({ ok: true, records: expList, fileUrl: re.ss.getUrl(), folderUrl: folder.getUrl() });
+    }
+
+    if (action === 'read_incomes') {
+      var ri = getOrCreateSheet(folder, INCOMES_SHEET_NAME, ['Fecha', 'Ingreso', 'Valor ($)']);
+      var riVals = ri.sheet.getDataRange().getValues();
+      var incList = [];
+      for (var iri = 1; iri < riVals.length; iri++) {
+        var idt = formatDateCell(riVals[iri][0]);
+        var icon = String(riVals[iri][1] || '').trim();
+        var iamt = Number(riVals[iri][2]);
+        if (idt && icon && !isNaN(iamt) && iamt > 0) {
+          incList.push({ date: idt, concept: icon, amount: iamt });
+        }
+      }
+      return jsonOut({ ok: true, records: incList, fileUrl: ri.ss.getUrl(), folderUrl: folder.getUrl() });
     }
 
     if (action === 'delete_milk') {
@@ -382,6 +431,22 @@ function doPost(e) {
       return jsonOut({ ok: true });
     }
 
+    if (action === 'delete_income') {
+      var di = getOrCreateSheet(folder, INCOMES_SHEET_NAME, ['Fecha', 'Ingreso', 'Valor ($)']);
+      var diVals = di.sheet.getDataRange().getValues();
+      for (var dii = 1; dii < diVals.length; dii++) {
+        if (
+          formatDateCell(diVals[dii][0]) === payload.date &&
+          String(diVals[dii][1]).toLowerCase() === String(payload.concept).toLowerCase() &&
+          Math.abs(Number(diVals[dii][2]) - Number(payload.amount)) < 0.01
+        ) {
+          di.sheet.deleteRow(dii + 1);
+          break;
+        }
+      }
+      return jsonOut({ ok: true });
+    }
+
     return jsonOut({ ok: false, error: 'Acción no reconocida' });
   } catch (err) {
     return jsonOut({ ok: false, error: String(err && err.message ? err.message : err) });
@@ -423,6 +488,11 @@ async function postToAppsScript<T extends {ok?: boolean; error?: string}>(
   }
 
   if (data.ok === false) {
+    if (data.error === 'Acción no reconocida') {
+      throw new Error(
+        'Tu enlace directo de Google Apps Script aún tiene una versión anterior. Copia el código nuevo en la pestaña Google Drive y actualiza tu implementación en Apps Script (Nueva versión).'
+      );
+    }
     throw new Error(data.error || 'Error al actualizar Drive mediante el enlace directo.');
   }
   return data;
@@ -436,6 +506,7 @@ export async function pingBridge(bridgeUrl: string) {
     cowsUrl?: string;
     calvesUrl?: string;
     expensesUrl?: string;
+    incomesUrl?: string;
   }>(bridgeUrl, {action: 'ping'});
 }
 
@@ -499,6 +570,21 @@ export async function syncExpensesViaBridge(
     folderUrl?: string;
   }>(bridgeUrl, {
     action: 'sync_expenses',
+    changes,
+    ownerCode: OWNER_ACCESS_CODE,
+  });
+}
+
+export async function syncIncomesViaBridge(
+  bridgeUrl: string,
+  changes: LocalIncomeChange[]
+) {
+  return await postToAppsScript<{
+    ok: boolean;
+    fileUrl?: string;
+    folderUrl?: string;
+  }>(bridgeUrl, {
+    action: 'sync_incomes',
     changes,
     ownerCode: OWNER_ACCESS_CODE,
   });
@@ -627,6 +713,43 @@ export async function readExpensesViaBridge(bridgeUrl: string): Promise<{
   };
 }
 
+export async function readIncomesViaBridge(bridgeUrl: string): Promise<{
+  records: IncomeRecord[];
+  fileUrl?: string;
+  folderUrl?: string;
+}> {
+  const res = await postToAppsScript<{
+    ok: boolean;
+    records: Array<{date: string; concept: string; amount: number}>;
+    fileUrl?: string;
+    folderUrl?: string;
+  }>(bridgeUrl, {
+    action: 'read_incomes',
+    ownerCode: OWNER_ACCESS_CODE,
+  });
+  const now = new Date().toISOString();
+  return {
+    fileUrl: res.fileUrl,
+    folderUrl: res.folderUrl,
+    records: (res.records || []).map((r) => {
+      const matched = INCOME_CATEGORIES.find(
+        (cat) => cat !== 'Otro' && cat.toLowerCase() === r.concept.toLowerCase()
+      );
+      const category: IncomeCategory = matched || 'Otro';
+      return {
+        id: createRecordId(),
+        date: r.date,
+        category,
+        customName: matched ? undefined : r.concept,
+        concept: r.concept,
+        amount: r.amount,
+        createdAt: now,
+        updatedAt: now,
+      };
+    }),
+  };
+}
+
 export async function deleteMilkViaBridge(
   bridgeUrl: string,
   record: MilkRecord
@@ -667,6 +790,19 @@ export async function deleteExpenseViaBridge(
 ): Promise<void> {
   await postToAppsScript(bridgeUrl, {
     action: 'delete_expense',
+    date: record.date,
+    concept: record.concept,
+    amount: record.amount,
+    ownerCode: OWNER_ACCESS_CODE,
+  });
+}
+
+export async function deleteIncomeViaBridge(
+  bridgeUrl: string,
+  record: IncomeRecord
+): Promise<void> {
+  await postToAppsScript(bridgeUrl, {
+    action: 'delete_income',
     date: record.date,
     concept: record.concept,
     amount: record.amount,

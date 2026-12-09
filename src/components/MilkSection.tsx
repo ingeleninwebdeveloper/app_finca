@@ -1,5 +1,6 @@
 import React, {useMemo, useState} from 'react';
 import {
+  Banknote,
   Calendar,
   CheckCircle2,
   CloudDownload,
@@ -15,8 +16,33 @@ import type {DriveSyncState, LocalMilkChange, MilkRecord} from '../types';
 import {
   formatDateSpanish,
   formatDateTimeSpanish,
+  formatMonthYearSpanish,
+  getCurrentYearMonth,
   getTodayLocalISO,
 } from '../lib/dates';
+
+const DEFAULT_MILK_PRICE_COP = 2200;
+const MILK_PRICE_KEY = 'finca_el_retiro_milk_price_v1';
+
+function loadSavedMilkPrice(): number {
+  try {
+    const raw = localStorage.getItem(MILK_PRICE_KEY);
+    if (!raw) return DEFAULT_MILK_PRICE_COP;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) && parsed > 0
+      ? parsed
+      : DEFAULT_MILK_PRICE_COP;
+  } catch {
+    return DEFAULT_MILK_PRICE_COP;
+  }
+}
+
+function formatCOP(value: number): string {
+  return `$${Math.round(value).toLocaleString('es-CO', {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 0,
+  })}`;
+}
 
 interface MilkSectionProps {
   localChanges: LocalMilkChange[];
@@ -62,12 +88,21 @@ export const MilkSection: React.FC<MilkSectionProps> = ({
   onDownloadLocalExcel,
 }) => {
   const todayISO = getTodayLocalISO();
+  const currentMonth = getCurrentYearMonth();
   const [editingLocalId, setEditingLocalId] = useState<string | null>(null);
   const [litersInput, setLitersInput] = useState('');
   const [usesCurrentDate, setUsesCurrentDate] = useState<boolean>(true);
   const [customDate, setCustomDate] = useState<string>(todayISO);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [searchDate, setSearchDate] = useState<string>('');
+  const [selectedMonth, setSelectedMonth] = useState<string>('all');
+  const [milkPricePerLiter, setMilkPricePerLiter] = useState<number>(() =>
+    loadSavedMilkPrice()
+  );
+  const [isEditingPrice, setIsEditingPrice] = useState<boolean>(false);
+  const [priceDraft, setPriceDraft] = useState<string>(() =>
+    String(loadSavedMilkPrice())
+  );
 
   const effectiveDate = usesCurrentDate ? getTodayLocalISO() : customDate;
 
@@ -80,15 +115,21 @@ export const MilkSection: React.FC<MilkSectionProps> = ({
   );
 
   const sortedDriveRecords = useMemo(() => {
-    const filtered = searchDate
-      ? driveRecords.filter((r) => r.date.includes(searchDate))
-      : driveRecords;
+    const filtered = driveRecords.filter((r) => {
+      if (selectedMonth !== 'all' && r.date.slice(0, 7) !== selectedMonth) {
+        return false;
+      }
+      if (searchDate && !r.date.includes(searchDate)) {
+        return false;
+      }
+      return true;
+    });
     return [...filtered].sort((a, b) => {
       const cmp = b.date.localeCompare(a.date);
       if (cmp !== 0) return cmp;
       return b.createdAt.localeCompare(a.createdAt);
     });
-  }, [driveRecords, searchDate]);
+  }, [driveRecords, searchDate, selectedMonth]);
 
   const stats = useMemo(() => {
     const today = getTodayLocalISO();
@@ -117,6 +158,80 @@ export const MilkSection: React.FC<MilkSectionProps> = ({
 
     return {todayLiters, weekLiters, totalLiters};
   }, [driveRecords, isWorkerMode, localUpserts]);
+
+  const monthlyMilkSummary = useMemo(() => {
+    if (isWorkerMode) return [];
+    const map = new Map<
+      string,
+      {month: string; liters: number; count: number; income: number}
+    >();
+
+    const ensureMonth = (month: string) => {
+      if (!month || !/^\d{4}-\d{2}$/.test(month)) return null;
+      let entry = map.get(month);
+      if (!entry) {
+        entry = {month, liters: 0, count: 0, income: 0};
+        map.set(month, entry);
+      }
+      return entry;
+    };
+
+    ensureMonth(currentMonth);
+
+    for (const r of driveRecords) {
+      const entry = ensureMonth(r.date.slice(0, 7));
+      if (entry) {
+        entry.liters += r.liters;
+        entry.count += 1;
+      }
+    }
+    for (const r of localUpserts) {
+      const entry = ensureMonth(r.date.slice(0, 7));
+      if (entry) {
+        entry.liters += r.liters;
+        entry.count += 1;
+      }
+    }
+
+    return Array.from(map.values())
+      .map((item) => ({
+        ...item,
+        income: Math.round(item.liters * milkPricePerLiter),
+      }))
+      .sort((a, b) => b.month.localeCompare(a.month));
+  }, [
+    currentMonth,
+    driveRecords,
+    isWorkerMode,
+    localUpserts,
+    milkPricePerLiter,
+  ]);
+
+  const currentMonthStats = useMemo(() => {
+    return (
+      monthlyMilkSummary.find((m) => m.month === currentMonth) || {
+        month: currentMonth,
+        liters: 0,
+        count: 0,
+        income: 0,
+      }
+    );
+  }, [currentMonth, monthlyMilkSummary]);
+
+  const handleSaveMilkPrice = (e: React.FormEvent) => {
+    e.preventDefault();
+    const parsed = Number(priceDraft.replace(/\s+/g, '').replace(',', '.'));
+    if (!Number.isFinite(parsed) || parsed <= 0) return;
+    const rounded = Math.round(parsed);
+    setMilkPricePerLiter(rounded);
+    setPriceDraft(String(rounded));
+    try {
+      localStorage.setItem(MILK_PRICE_KEY, String(rounded));
+    } catch {
+      // Ignore storage errors
+    }
+    setIsEditingPrice(false);
+  };
 
   const resetForm = () => {
     setEditingLocalId(null);
@@ -464,6 +579,167 @@ export const MilkSection: React.FC<MilkSectionProps> = ({
           )}
         </div>
 
+        {/* Ingresos económicos mensuales por venta de leche (solo Propietario) */}
+        {!isWorkerMode && (
+          <div className="rounded-2xl border border-[#D4E6DA] bg-white p-5 sm:p-6">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+              <div className="flex items-start gap-3">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#E9F2EC] text-[#1B4332]">
+                  <Banknote className="h-5 w-5" aria-hidden="true" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-[#18221B]">
+                    Ingresos económicos por venta de leche mensual
+                  </h3>
+                  <p className="mt-0.5 text-xs text-[#526056]">
+                    Valor por litro:{' '}
+                    <strong className="font-mono-tabular text-[#1B4332]">
+                      {formatCOP(milkPricePerLiter)}
+                    </strong>
+                    <span aria-hidden="true"> · </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPriceDraft(String(milkPricePerLiter));
+                        setIsEditingPrice((prev) => !prev);
+                      }}
+                      className="font-semibold text-[#1B4332] underline hover:text-[#143325]"
+                    >
+                      {isEditingPrice ? 'Cancelar' : 'Cambiar valor'}
+                    </button>
+                  </p>
+                </div>
+              </div>
+
+              {selectedMonth !== 'all' && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedMonth('all')}
+                  className="self-start rounded-lg border border-[#D4DBD0] bg-[#F7F8F5] px-3 py-1.5 text-xs font-semibold text-[#1B4332] hover:bg-[#EEF2EB]"
+                >
+                  Ver todos los meses
+                </button>
+              )}
+            </div>
+
+            {isEditingPrice && (
+              <form
+                onSubmit={handleSaveMilkPrice}
+                className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-[#DCE2D8] bg-[#F7F8F5] p-3"
+              >
+                <label
+                  htmlFor="milk-price-input"
+                  className="text-xs font-semibold text-[#18221B]"
+                >
+                  Precio por litro ($):
+                </label>
+                <input
+                  id="milk-price-input"
+                  type="number"
+                  min="1"
+                  step="any"
+                  value={priceDraft}
+                  onChange={(e) => setPriceDraft(e.target.value)}
+                  className="font-mono-tabular h-9 w-28 rounded-lg border border-[#CED6CA] bg-white px-2.5 text-sm font-semibold text-[#18221B] focus:border-[#1B4332] focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  className="h-9 rounded-lg bg-[#1B4332] px-3 text-xs font-semibold text-white hover:bg-[#143325]"
+                >
+                  Aplicar
+                </button>
+              </form>
+            )}
+
+            <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="rounded-xl border border-[#D4E6DA] bg-[#F4FAF6] p-3.5">
+                <p className="text-xs font-semibold text-[#2D6A4F]">
+                  {formatMonthYearSpanish(currentMonth)} (mes actual)
+                </p>
+                <p className="font-mono-tabular mt-1 text-xl font-bold text-[#1B4332]">
+                  {formatCOP(currentMonthStats.income)}
+                </p>
+                <p className="mt-0.5 text-xs text-[#526056]">
+                  <span className="font-mono-tabular font-semibold">
+                    {currentMonthStats.liters.toLocaleString('es-CO', {
+                      maximumFractionDigits: 1,
+                    })}{' '}
+                    L
+                  </span>{' '}
+                  × {formatCOP(milkPricePerLiter)}
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-[#E2E6DF] bg-[#F7F8F5] p-3.5">
+                <p className="text-xs font-semibold text-[#526056]">
+                  Total acumulado cargado
+                </p>
+                <p className="font-mono-tabular mt-1 text-xl font-bold text-[#18221B]">
+                  {formatCOP(stats.totalLiters * milkPricePerLiter)}
+                </p>
+                <p className="mt-0.5 text-xs text-[#526056]">
+                  <span className="font-mono-tabular font-semibold">
+                    {stats.totalLiters.toLocaleString('es-CO', {
+                      maximumFractionDigits: 1,
+                    })}{' '}
+                    L
+                  </span>{' '}
+                  en {monthlyMilkSummary.length}{' '}
+                  {monthlyMilkSummary.length === 1 ? 'mes' : 'meses'}
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-4 divide-y divide-[#EEF2EB] rounded-xl border border-[#E2E6DF]">
+              {monthlyMilkSummary.map((item) => {
+                const active = selectedMonth === item.month;
+                return (
+                  <button
+                    key={item.month}
+                    type="button"
+                    onClick={() =>
+                      setSelectedMonth((prev) =>
+                        prev === item.month ? 'all' : item.month
+                      )
+                    }
+                    className={`flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors ${
+                      active ? 'bg-[#E9F2EC]' : 'bg-white hover:bg-[#F7F8F5]'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold text-[#18221B]">
+                        {formatMonthYearSpanish(item.month)}
+                      </p>
+                      <p className="mt-0.5 text-xs text-[#526056]">
+                        <span className="font-mono-tabular font-semibold">
+                          {item.liters.toLocaleString('es-CO', {
+                            maximumFractionDigits: 1,
+                          })}{' '}
+                          L
+                        </span>
+                        <span aria-hidden="true"> · </span>
+                        <span>
+                          {item.count}{' '}
+                          {item.count === 1 ? 'registro' : 'registros'}
+                        </span>
+                      </p>
+                    </div>
+
+                    <div className="text-right">
+                      <p className="font-mono-tabular text-base font-bold text-[#1B4332]">
+                        {formatCOP(item.income)}
+                      </p>
+                      <p className="text-[11px] text-[#69786D]">
+                        {active ? 'Mostrando este mes' : 'Ver detalle'}
+                      </p>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {/* Historial extraído desde Google Drive (solo Propietario) */}
         {!isWorkerMode && (
           <div className="rounded-2xl border border-[#E2E6DF] bg-white p-5 sm:p-6">
@@ -563,7 +839,9 @@ export const MilkSection: React.FC<MilkSectionProps> = ({
               <p className="text-base font-semibold text-[#2A362D]">
                 {driveRecords.length === 0
                   ? 'Aún no hay registros de leche en Drive'
-                  : 'No hay registros para esa fecha'}
+                  : selectedMonth !== 'all'
+                    ? `No hay registros en ${formatMonthYearSpanish(selectedMonth)}`
+                    : 'No hay registros para esa fecha'}
               </p>
               <p className="mt-1 text-sm text-[#526056]">
                 {driveRecords.length === 0
