@@ -220,6 +220,7 @@ export const MilkSection: React.FC<MilkSectionProps> = ({
 
   const handleSaveMilkPrice = (e: React.FormEvent) => {
     e.preventDefault();
+    if (isWorkerMode) return;
     const parsed = Number(priceDraft.replace(/\s+/g, '').replace(',', '.'));
     if (!Number.isFinite(parsed) || parsed <= 0) return;
     const rounded = Math.round(parsed);
@@ -592,6 +593,8 @@ export const MilkSection: React.FC<MilkSectionProps> = ({
                     Ingresos económicos por venta de leche mensual
                   </h3>
                   <p className="mt-0.5 text-xs text-[#526056]">
+                    Solo visible para el propietario
+                    <span aria-hidden="true"> · </span>
                     Valor por litro:{' '}
                     <strong className="font-mono-tabular text-[#1B4332]">
                       {formatCOP(milkPricePerLiter)}

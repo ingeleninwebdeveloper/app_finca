@@ -923,8 +923,8 @@ export const DriveSyncSection: React.FC<DriveSyncSectionProps> = ({
               </h3>
               <p className="mt-1 text-sm text-[#526056]">
                 Autoriza el correo de Google del trabajador para que suba
-                registros de leche y vacas desde su celular. El archivo de
-                gastos nunca se comparte.
+                registros de leche y vacas desde su celular. Los archivos de
+                gastos e ingresos nunca se comparten.
               </p>
             </div>
             {hasAccessToken && hasLinkedFiles && (
