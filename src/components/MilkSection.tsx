@@ -3,6 +3,8 @@ import {
   Banknote,
   Calendar,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   CloudDownload,
   CloudUpload,
   Download,
@@ -81,6 +83,7 @@ export const MilkSection: React.FC<MilkSectionProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [searchDate, setSearchDate] = useState<string>('');
   const [selectedMonth, setSelectedMonth] = useState<string>('all');
+  const [showDriveHistory, setShowDriveHistory] = useState<boolean>(false);
   const [milkPricePerLiter, setMilkPricePerLiter] = useState<number>(() =>
     loadSavedMilkPrice()
   );
@@ -727,13 +730,17 @@ export const MilkSection: React.FC<MilkSectionProps> = ({
         {/* Historial extraído desde Google Drive (solo Propietario) */}
         {!isWorkerMode && (
           <div className="rounded-2xl border border-[#E2E6DF] bg-white p-5 sm:p-6">
-          <div className="flex flex-col gap-3 border-b border-[#EEF2EB] pb-4 sm:flex-row sm:items-center sm:justify-between">
+          <div
+            className={`flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between ${
+              showDriveHistory ? 'border-b border-[#EEF2EB] pb-4' : ''
+            }`}
+          >
             <div>
               <h2
                 id="milk-history-heading"
                 className="text-lg font-bold text-[#18221B]"
               >
-                Historial en Google Drive ({driveRecords.length})
+                Historial en Google Drive ({sortedDriveRecords.length})
               </h2>
               <p className="mt-0.5 text-xs text-[#526056]">
                 {syncState.lastMilkSyncAt
@@ -747,7 +754,26 @@ export const MilkSection: React.FC<MilkSectionProps> = ({
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={onLoadDriveMilk}
+                onClick={() => setShowDriveHistory((prev) => !prev)}
+                aria-expanded={showDriveHistory}
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[#1B4332] bg-[#E9F2EC] px-3.5 py-2 text-xs font-semibold text-[#1B4332] hover:bg-[#dcebe1] whitespace-nowrap"
+              >
+                {showDriveHistory ? (
+                  <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+                ) : (
+                  <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                <span>
+                  {showDriveHistory ? 'Ocultar lista' : 'Desplegar lista'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (!driveLoaded) setShowDriveHistory(true);
+                  onLoadDriveMilk();
+                }}
                 disabled={!isOnline || isLoadingDrive}
                 className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-[#1B4332] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#143325] disabled:opacity-50 whitespace-nowrap"
               >
@@ -780,6 +806,15 @@ export const MilkSection: React.FC<MilkSectionProps> = ({
               )}
             </div>
           </div>
+
+          {!showDriveHistory ? (
+            <p className="mt-3 text-xs text-[#526056]">
+              Lista oculta para mantener la página compacta. Pulsa{' '}
+              <strong>Desplegar lista</strong> cuando quieras ver los registros
+              diarios de leche.
+            </p>
+          ) : (
+            <>
 
           {driveRecords.length > 0 && (
             <div className="mt-4">
@@ -874,6 +909,8 @@ export const MilkSection: React.FC<MilkSectionProps> = ({
                 </div>
               ))}
             </div>
+          )}
+            </>
           )}
           </div>
         )}

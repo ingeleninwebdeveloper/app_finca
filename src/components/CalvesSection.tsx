@@ -1,6 +1,8 @@
 import React, {useMemo, useState} from 'react';
 import {
   Baby,
+  ChevronDown,
+  ChevronUp,
   CloudDownload,
   CloudUpload,
   Download,
@@ -89,6 +91,7 @@ export const CalvesSection: React.FC<CalvesSectionProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [sortMode, setSortMode] = useState<SortMode>('newest');
+  const [showDriveList, setShowDriveList] = useState(false);
 
   const isEditing = Boolean(editingLocalId || editingPreviousName);
 
@@ -556,7 +559,11 @@ export const CalvesSection: React.FC<CalvesSectionProps> = ({
               aria-labelledby="calves-list-heading"
               className="rounded-2xl border border-[#E2E6DF] bg-white p-5 sm:p-6"
             >
-              <div className="flex flex-col gap-3 border-b border-[#EEF2EB] pb-4 sm:flex-row sm:items-center sm:justify-between">
+              <div
+                className={`flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between ${
+                  showDriveList ? 'border-b border-[#EEF2EB] pb-4' : ''
+                }`}
+              >
                 <div>
                   <h3
                     id="calves-list-heading"
@@ -576,7 +583,26 @@ export const CalvesSection: React.FC<CalvesSectionProps> = ({
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    onClick={onLoadDriveCalves}
+                    onClick={() => setShowDriveList((prev) => !prev)}
+                    aria-expanded={showDriveList}
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[#1B4332] bg-[#E9F2EC] px-3.5 py-2 text-xs font-semibold text-[#1B4332] hover:bg-[#dcebe1] whitespace-nowrap"
+                  >
+                    {showDriveList ? (
+                      <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+                    ) : (
+                      <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                    )}
+                    <span>
+                      {showDriveList ? 'Ocultar lista' : 'Desplegar lista'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!driveLoaded) setShowDriveList(true);
+                      onLoadDriveCalves();
+                    }}
                     disabled={!isOnline || isLoadingDrive}
                     className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-[#1B4332] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#143325] disabled:opacity-50 whitespace-nowrap"
                   >
@@ -613,33 +639,41 @@ export const CalvesSection: React.FC<CalvesSectionProps> = ({
                 </div>
               </div>
 
-              <div className="mt-4 flex flex-col gap-2.5 sm:flex-row">
-                <div className="relative flex-1">
-                  <Search
-                    className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#69786D]"
-                    aria-hidden="true"
-                  />
-                  <input
-                    type="search"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Buscar cría por nombre o madre..."
-                    aria-label="Buscar cría por nombre o madre"
-                    className="h-11 w-full rounded-xl border border-[#DCE2D8] bg-[#F7F8F5] pl-10 pr-4 text-sm text-[#18221B] placeholder:text-[#849287] focus:border-[#1B4332] focus:bg-white focus:outline-none"
-                  />
-                </div>
+              {!showDriveList ? (
+                <p className="mt-3 text-xs text-[#526056]">
+                  Lista oculta para mantener la página compacta. Pulsa{' '}
+                  <strong>Desplegar lista</strong> cuando quieras ver las crías
+                  registradas.
+                </p>
+              ) : (
+                <>
+                  <div className="mt-4 flex flex-col gap-2.5 sm:flex-row">
+                    <div className="relative flex-1">
+                      <Search
+                        className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#69786D]"
+                        aria-hidden="true"
+                      />
+                      <input
+                        type="search"
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        placeholder="Buscar cría por nombre o madre..."
+                        aria-label="Buscar cría por nombre o madre"
+                        className="h-11 w-full rounded-xl border border-[#DCE2D8] bg-[#F7F8F5] pl-10 pr-4 text-sm text-[#18221B] placeholder:text-[#849287] focus:border-[#1B4332] focus:bg-white focus:outline-none"
+                      />
+                    </div>
 
-                <select
-                  aria-label="Ordenar crías"
-                  value={sortMode}
-                  onChange={(e) => setSortMode(e.target.value as SortMode)}
-                  className="h-11 rounded-xl border border-[#DCE2D8] bg-[#F7F8F5] px-3 text-sm font-medium text-[#18221B] focus:border-[#1B4332] focus:bg-white focus:outline-none"
-                >
-                  <option value="newest">Nacimiento más reciente</option>
-                  <option value="oldest">Nacimiento más antiguo</option>
-                  <option value="name">Ordenar: Nombre (A-Z)</option>
-                </select>
-              </div>
+                    <select
+                      aria-label="Ordenar crías"
+                      value={sortMode}
+                      onChange={(e) => setSortMode(e.target.value as SortMode)}
+                      className="h-11 rounded-xl border border-[#DCE2D8] bg-[#F7F8F5] px-3 text-sm font-medium text-[#18221B] focus:border-[#1B4332] focus:bg-white focus:outline-none"
+                    >
+                      <option value="newest">Nacimiento más reciente</option>
+                      <option value="oldest">Nacimiento más antiguo</option>
+                      <option value="name">Ordenar: Nombre (A-Z)</option>
+                    </select>
+                  </div>
 
               {!driveLoaded ? (
                 <div className="py-10 text-center">
@@ -737,6 +771,8 @@ export const CalvesSection: React.FC<CalvesSectionProps> = ({
                     );
                   })}
                 </div>
+              )}
+                </>
               )}
             </section>
           )}

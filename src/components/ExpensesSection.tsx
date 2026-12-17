@@ -3,6 +3,8 @@ import {
   ArrowDownCircle,
   ArrowUpCircle,
   Calendar,
+  ChevronDown,
+  ChevronUp,
   CloudDownload,
   CloudUpload,
   Download,
@@ -142,6 +144,7 @@ export const ExpensesSection: React.FC<ExpensesSectionProps> = ({
   const [historyTypeFilter, setHistoryTypeFilter] =
     useState<HistoryTypeFilter>('both');
   const [searchQuery, setSearchQuery] = useState('');
+  const [showDriveHistory, setShowDriveHistory] = useState(false);
 
   const localExpenseUpserts = useMemo(
     () =>
@@ -1155,13 +1158,18 @@ export const ExpensesSection: React.FC<ExpensesSectionProps> = ({
 
         {/* Historial mensual en Google Drive (separado por mes y por Ingresos / Gastos) */}
         <div className="rounded-2xl border border-[#E2E6DF] bg-white p-5 sm:p-6">
-          <div className="flex flex-col gap-3 border-b border-[#EEF2EB] pb-4 sm:flex-row sm:items-center sm:justify-between">
+          <div
+            className={`flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between ${
+              showDriveHistory ? 'border-b border-[#EEF2EB] pb-4' : ''
+            }`}
+          >
             <div>
               <h2
                 id="expenses-history-heading"
                 className="text-lg font-bold text-[#18221B]"
               >
-                Historial por mes en Google Drive
+                Historial por mes en Google Drive (
+                {driveExpenses.length + driveIncomes.length})
               </h2>
               <p className="mt-0.5 text-xs text-[#526056]">
                 {latestSyncTimestamp
@@ -1175,7 +1183,26 @@ export const ExpensesSection: React.FC<ExpensesSectionProps> = ({
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={onLoadDriveFinances}
+                onClick={() => setShowDriveHistory((prev) => !prev)}
+                aria-expanded={showDriveHistory}
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[#1B4332] bg-[#E9F2EC] px-3.5 py-2 text-xs font-semibold text-[#1B4332] hover:bg-[#dcebe1] whitespace-nowrap"
+              >
+                {showDriveHistory ? (
+                  <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+                ) : (
+                  <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                <span>
+                  {showDriveHistory ? 'Ocultar lista' : 'Desplegar lista'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (!anyDriveLoaded) setShowDriveHistory(true);
+                  onLoadDriveFinances();
+                }}
                 disabled={!isOnline || isLoadingAnyDrive}
                 className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-[#1B4332] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#143325] disabled:opacity-50 whitespace-nowrap"
               >
@@ -1219,6 +1246,15 @@ export const ExpensesSection: React.FC<ExpensesSectionProps> = ({
               )}
             </div>
           </div>
+
+          {!showDriveHistory ? (
+            <p className="mt-3 text-xs text-[#526056]">
+              Lista oculta para mantener la página compacta. Pulsa{' '}
+              <strong>Desplegar lista</strong> para ver los gastos e ingresos
+              registrados.
+            </p>
+          ) : (
+            <>
 
           {(driveExpenses.length > 0 || driveIncomes.length > 0) && (
             <div className="mt-4 flex flex-col gap-2.5 sm:flex-row sm:items-center">
@@ -1454,6 +1490,8 @@ export const ExpensesSection: React.FC<ExpensesSectionProps> = ({
                 </div>
               ))}
             </div>
+          )}
+            </>
           )}
         </div>
       </section>

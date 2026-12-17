@@ -1,5 +1,7 @@
 import React, {useEffect, useMemo, useState} from 'react';
 import {
+  ChevronDown,
+  ChevronUp,
   CloudDownload,
   CloudUpload,
   Download,
@@ -80,6 +82,7 @@ export const CowsSection: React.FC<CowsSectionProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [sortMode, setSortMode] = useState<SortMode>('name');
+  const [showDriveList, setShowDriveList] = useState(false);
 
   const isEditing = Boolean(editingLocalId || editingPreviousName);
 
@@ -490,7 +493,11 @@ export const CowsSection: React.FC<CowsSectionProps> = ({
             aria-labelledby="cows-list-heading"
             className="rounded-2xl border border-[#E2E6DF] bg-white p-5 sm:p-6"
           >
-          <div className="flex flex-col gap-3 border-b border-[#EEF2EB] pb-4 sm:flex-row sm:items-center sm:justify-between">
+          <div
+            className={`flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between ${
+              showDriveList ? 'border-b border-[#EEF2EB] pb-4' : ''
+            }`}
+          >
             <div>
               <h2
                 id="cows-list-heading"
@@ -510,6 +517,20 @@ export const CowsSection: React.FC<CowsSectionProps> = ({
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
+                onClick={() => setShowDriveList((prev) => !prev)}
+                aria-expanded={showDriveList}
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[#1B4332] bg-[#E9F2EC] px-3.5 py-2 text-xs font-semibold text-[#1B4332] hover:bg-[#dcebe1] whitespace-nowrap"
+              >
+                {showDriveList ? (
+                  <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+                ) : (
+                  <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                <span>{showDriveList ? 'Ocultar lista' : 'Desplegar lista'}</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={onOpenDirectoryModal}
                 className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[#1B4332] bg-white px-3.5 py-2 text-xs font-semibold text-[#1B4332] hover:bg-[#E9F2EC] whitespace-nowrap"
               >
@@ -519,7 +540,10 @@ export const CowsSection: React.FC<CowsSectionProps> = ({
 
               <button
                 type="button"
-                onClick={onLoadDriveCows}
+                onClick={() => {
+                  if (!driveLoaded) setShowDriveList(true);
+                  onLoadDriveCows();
+                }}
                 disabled={!isOnline || isLoadingDrive}
                 className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-[#1B4332] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#143325] disabled:opacity-50 whitespace-nowrap"
               >
@@ -553,33 +577,41 @@ export const CowsSection: React.FC<CowsSectionProps> = ({
             </div>
           </div>
 
-          <div className="mt-4 flex flex-col gap-2.5 sm:flex-row">
-            <div className="relative flex-1">
-              <Search
-                className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#69786D]"
-                aria-hidden="true"
-              />
-              <input
-                type="search"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Buscar vaca por nombre..."
-                aria-label="Buscar vaca por nombre"
-                className="h-11 w-full rounded-xl border border-[#DCE2D8] bg-[#F7F8F5] pl-10 pr-4 text-sm text-[#18221B] placeholder:text-[#849287] focus:border-[#1B4332] focus:bg-white focus:outline-none"
-              />
-            </div>
+          {!showDriveList ? (
+            <p className="mt-3 text-xs text-[#526056]">
+              Lista oculta para mantener la página compacta. Pulsa{' '}
+              <strong>Desplegar lista</strong> cuando quieras ver las vacas
+              registradas.
+            </p>
+          ) : (
+            <>
+              <div className="mt-4 flex flex-col gap-2.5 sm:flex-row">
+                <div className="relative flex-1">
+                  <Search
+                    className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#69786D]"
+                    aria-hidden="true"
+                  />
+                  <input
+                    type="search"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Buscar vaca por nombre..."
+                    aria-label="Buscar vaca por nombre"
+                    className="h-11 w-full rounded-xl border border-[#DCE2D8] bg-[#F7F8F5] pl-10 pr-4 text-sm text-[#18221B] placeholder:text-[#849287] focus:border-[#1B4332] focus:bg-white focus:outline-none"
+                  />
+                </div>
 
-            <select
-              aria-label="Ordenar vacas"
-              value={sortMode}
-              onChange={(e) => setSortMode(e.target.value as SortMode)}
-              className="h-11 rounded-xl border border-[#DCE2D8] bg-[#F7F8F5] px-3 text-sm font-medium text-[#18221B] focus:border-[#1B4332] focus:bg-white focus:outline-none"
-            >
-              <option value="name">Ordenar: Nombre (A-Z)</option>
-              <option value="newest">Parto más reciente</option>
-              <option value="oldest">Parto más antiguo</option>
-            </select>
-          </div>
+                <select
+                  aria-label="Ordenar vacas"
+                  value={sortMode}
+                  onChange={(e) => setSortMode(e.target.value as SortMode)}
+                  className="h-11 rounded-xl border border-[#DCE2D8] bg-[#F7F8F5] px-3 text-sm font-medium text-[#18221B] focus:border-[#1B4332] focus:bg-white focus:outline-none"
+                >
+                  <option value="name">Ordenar: Nombre (A-Z)</option>
+                  <option value="newest">Parto más reciente</option>
+                  <option value="oldest">Parto más antiguo</option>
+                </select>
+              </div>
 
           {!driveLoaded ? (
             <div className="py-10 text-center">
@@ -683,6 +715,8 @@ export const CowsSection: React.FC<CowsSectionProps> = ({
                 );
               })}
             </div>
+          )}
+            </>
           )}
           </section>
         )}
