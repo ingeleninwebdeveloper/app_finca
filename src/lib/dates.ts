@@ -62,3 +62,29 @@ export function formatMonthYearSpanish(yearMonth: string): string {
   }).format(date);
   return formatted.charAt(0).toUpperCase() + formatted.slice(1);
 }
+
+export function enumerateYearMonths(startYM: string, endYM: string): string[] {
+  if (
+    !/^\d{4}-\d{2}$/.test(startYM) ||
+    !/^\d{4}-\d{2}$/.test(endYM) ||
+    startYM > endYM
+  ) {
+    return [];
+  }
+  const [startY, startM] = startYM.split('-').map(Number);
+  const [endY, endM] = endYM.split('-').map(Number);
+  const result: string[] = [];
+  let y = startY;
+  let m = startM;
+  let guard = 0;
+  while ((y < endY || (y === endY && m <= endM)) && guard < 600) {
+    result.push(`${y}-${String(m).padStart(2, '0')}`);
+    m += 1;
+    if (m > 12) {
+      m = 1;
+      y += 1;
+    }
+    guard += 1;
+  }
+  return result;
+}

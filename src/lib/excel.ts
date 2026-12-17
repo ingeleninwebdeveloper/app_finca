@@ -8,6 +8,9 @@ import {
   INCOME_CATEGORIES,
   type IncomeCategory,
   type IncomeRecord,
+  type InvestmentAdjustmentType,
+  type InvestmentCategory,
+  type InvestmentRecord,
   type MilkRecord,
 } from '../types';
 import {createRecordId} from './storage';
@@ -173,6 +176,55 @@ export function buildIncomesWorkbookBlob(incomes: IncomeRecord[]): Blob {
 
   const workbook = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(workbook, worksheet, 'Ingresos Finca');
+
+  const arrayBuffer = XLSX.write(workbook, {
+    bookType: 'xlsx',
+    type: 'array',
+  }) as ArrayBuffer;
+
+  return new Blob([arrayBuffer], {type: EXCEL_MIME});
+}
+
+export function buildInvestmentsWorkbookBlob(
+  investments: InvestmentRecord[]
+): Blob {
+  const sorted = [...investments].sort((a, b) => {
+    const dateCompare = a.date.localeCompare(b.date);
+    if (dateCompare !== 0) return dateCompare;
+    return a.createdAt.localeCompare(b.createdAt);
+  });
+
+  const rows: Array<Array<string | number>> = [
+    [
+      'Fecha',
+      'Categoría',
+      'Detalle',
+      'Valor Compra ($)',
+      'Tipo Ajuste',
+      'Ajuste Mensual ($)',
+    ],
+    ...sorted.map((item) => [
+      item.date,
+      item.category,
+      item.concept,
+      Number(item.purchaseAmount.toFixed(2)),
+      item.adjustmentType === 'appreciation' ? 'Apreciación' : 'Depreciación',
+      Number(item.monthlyAdjustment.toFixed(2)),
+    ]),
+  ];
+
+  const worksheet = XLSX.utils.aoa_to_sheet(rows);
+  worksheet['!cols'] = [
+    {wch: 14},
+    {wch: 22},
+    {wch: 28},
+    {wch: 18},
+    {wch: 16},
+    {wch: 18},
+  ];
+
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, worksheet, 'Inversiones Finca');
 
   const arrayBuffer = XLSX.write(workbook, {
     bookType: 'xlsx',
@@ -416,6 +468,82 @@ export function parseIncomesWorkbookBuffer(
       customName: matchedCategory ? undefined : rawConcept,
       concept: rawConcept,
       amount: Math.round(amountNum * 100) / 100,
+      createdAt: now,
+      updatedAt: now,
+    });
+  }
+
+  return parsed;
+}
+
+export function parseInvestmentsWorkbookBuffer(
+  buffer: ArrayBuffer
+): InvestmentRecord[] {
+  const workbook = XLSX.read(buffer, {type: 'array', cellDates: true});
+  const firstSheetName = workbook.SheetNames[0];
+  if (!firstSheetName) return [];
+  const sheet = workbook.Sheets[firstSheetName];
+  const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
+    header: 1,
+    defval: '',
+  });
+
+  const now = new Date().toISOString();
+  const parsed: InvestmentRecord[] = [];
+
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    if (!Array.isArray(row) || row.length < 4) continue;
+    const rawDate = row[0];
+    const rawCategory = String(row[1] ?? '').trim();
+    const rawConcept = String(row[2] ?? '').trim();
+    const rawPurchase = row[3];
+    const rawAdjType = String(row[4] ?? '').trim().toLowerCase();
+    const rawMonthly = row[5];
+
+    if (
+      i === 0 &&
+      String(rawDate).toLowerCase().includes('fecha') &&
+      rawCategory.toLowerCase().includes('categor')
+    ) {
+      continue;
+    }
+
+    const isoDate = normalizeExcelDate(rawDate);
+    const purchaseNum = Number(String(rawPurchase).replace(',', '.').trim());
+    const monthlyNum = Number(
+      String(rawMonthly ?? '0').replace(',', '.').trim()
+    );
+    if (
+      !isoDate ||
+      !rawConcept ||
+      Number.isNaN(purchaseNum) ||
+      purchaseNum <= 0
+    ) {
+      continue;
+    }
+
+    const category: InvestmentCategory =
+      rawCategory.toLowerCase().includes('animal')
+        ? 'Animales'
+        : 'Maquinaria y equipos';
+
+    const adjustmentType: InvestmentAdjustmentType =
+      category === 'Animales' && rawAdjType.includes('apreci')
+        ? 'appreciation'
+        : 'depreciation';
+
+    parsed.push({
+      id: createRecordId(),
+      date: isoDate,
+      category,
+      concept: rawConcept,
+      purchaseAmount: Math.round(purchaseNum * 100) / 100,
+      adjustmentType,
+      monthlyAdjustment:
+        Number.isNaN(monthlyNum) || monthlyNum < 0
+          ? 0
+          : Math.round(monthlyNum * 100) / 100,
       createdAt: now,
       updatedAt: now,
     });

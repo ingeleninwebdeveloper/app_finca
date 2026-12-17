@@ -27,6 +27,7 @@ import type {
   DriveSyncState,
   LocalExpenseChange,
   LocalIncomeChange,
+  LocalInvestmentChange,
   MilkRecord,
   SyncTarget,
 } from '../types';
@@ -37,6 +38,7 @@ import {
   type DrivePermission,
   EXPENSES_EXCEL_FILENAME,
   INCOMES_EXCEL_FILENAME,
+  INVESTMENTS_EXCEL_FILENAME,
   MILK_EXCEL_FILENAME,
 } from '../lib/googleDrive';
 import {GoogleSignInButton} from './GoogleSignInButton';
@@ -55,6 +57,7 @@ interface DriveSyncSectionProps {
   calves: CalfRecord[];
   expenses: LocalExpenseChange[];
   incomes: LocalIncomeChange[];
+  investments: LocalInvestmentChange[];
   syncState: DriveSyncState;
   permissions: DrivePermission[];
   canManageSharing: boolean;
@@ -78,6 +81,7 @@ interface DriveSyncSectionProps {
   onDownloadCalvesExcel: () => void;
   onDownloadExpensesExcel: () => void;
   onDownloadIncomesExcel: () => void;
+  onDownloadInvestmentsExcel: () => void;
 }
 
 export const DriveSyncSection: React.FC<DriveSyncSectionProps> = ({
@@ -94,6 +98,7 @@ export const DriveSyncSection: React.FC<DriveSyncSectionProps> = ({
   calves,
   expenses,
   incomes,
+  investments,
   syncState,
   permissions,
   canManageSharing,
@@ -117,6 +122,7 @@ export const DriveSyncSection: React.FC<DriveSyncSectionProps> = ({
   onDownloadCalvesExcel,
   onDownloadExpensesExcel,
   onDownloadIncomesExcel,
+  onDownloadInvestmentsExcel,
 }) => {
   const [workerEmail, setWorkerEmail] = useState('');
   const [emailError, setEmailError] = useState<string | null>(null);
@@ -365,9 +371,10 @@ export const DriveSyncSection: React.FC<DriveSyncSectionProps> = ({
                 syncState.cowsFileId &&
                 syncState.calvesFileId &&
                 syncState.expensesFileId &&
-                syncState.incomesFileId
-                  ? 'Los archivos (leche, vacas, crías, gastos e ingresos) están en tu carpeta "Finca El Retiro" en Google Drive.'
-                  : 'Los archivos de leche, vacas, crías, gastos e ingresos se crean dentro de la carpeta "Finca El Retiro" al sincronizar.'}
+                syncState.incomesFileId &&
+                syncState.investmentsFileId
+                  ? 'Todos los archivos (leche, vacas, crías, gastos, ingresos e inversiones) están en tu carpeta "Finca El Retiro" en Google Drive.'
+                  : 'Los archivos de leche, vacas, crías, gastos, ingresos e inversiones se crean dentro de la carpeta "Finca El Retiro" al sincronizar.'}
               </p>
             </div>
           </div>
@@ -388,7 +395,8 @@ export const DriveSyncSection: React.FC<DriveSyncSectionProps> = ({
               !syncState.cowsFileId ||
               !syncState.calvesFileId ||
               !syncState.expensesFileId ||
-              !syncState.incomesFileId) && (
+              !syncState.incomesFileId ||
+              !syncState.investmentsFileId) && (
               <button
                 type="button"
                 onClick={() => onRequestSync('all')}
@@ -901,6 +909,108 @@ export const DriveSyncSection: React.FC<DriveSyncSectionProps> = ({
               <button
                 type="button"
                 onClick={() => onRequestImport('incomes')}
+                disabled={!isOnline || isSyncing}
+                className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-[#D4DBD0] bg-[#F7F8F5] px-4 text-xs font-semibold text-[#2A362D] transition-colors hover:bg-[#EEF2EB] disabled:opacity-50 whitespace-nowrap"
+              >
+                <CloudDownload className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>Traer datos actuales desde Drive</span>
+              </button>
+            )}
+          </div>
+        </article>
+
+        {/* Archivo de Inversiones (Privado del Propietario) */}
+        <article className="flex flex-col justify-between rounded-2xl border border-[#E2E6DF] bg-white p-5 sm:p-6">
+          <div>
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#E9F2EC] text-[#1B4332]">
+                <FileSpreadsheet className="h-5 w-5" aria-hidden="true" />
+              </div>
+              {syncState.investmentsWebViewLink && (
+                <a
+                  href={syncState.investmentsWebViewLink}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[#D4DBD0] px-3 py-1.5 text-xs font-semibold text-[#1B4332] hover:bg-[#F7F8F5] whitespace-nowrap"
+                >
+                  <span>Abrir en Drive</span>
+                  <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                </a>
+              )}
+            </div>
+
+            <h3 className="mt-4 text-lg font-bold text-[#18221B]">
+              {INVESTMENTS_EXCEL_FILENAME}
+            </h3>
+            <p className="mt-1 text-sm text-[#526056]">
+              Columnas: <strong>Fecha</strong>, <strong>Categoría</strong>,{' '}
+              <strong>Detalle</strong>, <strong>Valor Compra</strong> y{' '}
+              <strong>Apreciación/Depreciación</strong>. Exclusivo del
+              propietario.
+            </p>
+
+            <div className="mt-4 space-y-1 border-t border-[#EEF2EB] pt-4 text-sm text-[#3A473D]">
+              <p>
+                Pendientes en el celular:{' '}
+                <strong className="font-mono-tabular">
+                  {investments.length}
+                </strong>
+              </p>
+              <p>
+                Archivo en Drive:{' '}
+                <span className="font-medium">
+                  {syncState.investmentsFileId
+                    ? syncState.investmentsOwnerEmail
+                      ? `Vinculado (${syncState.investmentsOwnerEmail})`
+                      : 'Vinculado'
+                    : 'Se creará al actualizar'}
+                </span>
+              </p>
+              <p>
+                Última actualización en Drive:{' '}
+                <span className="font-medium">
+                  {formatDateTimeSpanish(syncState.lastInvestmentsSyncAt)}
+                </span>
+              </p>
+              <p
+                className={
+                  syncState.investmentsPendingSync || investments.length > 0
+                    ? 'font-semibold text-amber-800'
+                    : 'text-[#2D6A4F]'
+                }
+              >
+                {syncState.investmentsPendingSync || investments.length > 0
+                  ? 'Hay inversiones pendientes por subir y limpiar del celular'
+                  : 'Memoria del celular limpia'}
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-6 flex flex-col gap-2">
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <button
+                type="button"
+                onClick={() => onRequestSync('investments')}
+                disabled={!isOnline || isSyncing}
+                className="inline-flex h-12 flex-1 items-center justify-center gap-2 rounded-xl bg-[#1B4332] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#143325] disabled:opacity-50 whitespace-nowrap"
+              >
+                <CloudUpload className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>Actualizar inversiones</span>
+              </button>
+              <button
+                type="button"
+                onClick={onDownloadInvestmentsExcel}
+                disabled={investments.length === 0}
+                className="inline-flex h-12 items-center justify-center gap-2 rounded-xl border border-[#D4DBD0] bg-white px-4 text-sm font-semibold text-[#18221B] transition-colors hover:bg-[#F7F8F5] disabled:opacity-50 whitespace-nowrap"
+              >
+                <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>Descargar</span>
+              </button>
+            </div>
+            {(syncState.investmentsFileId || hasBridge) && (
+              <button
+                type="button"
+                onClick={() => onRequestImport('investments')}
                 disabled={!isOnline || isSyncing}
                 className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-[#D4DBD0] bg-[#F7F8F5] px-4 text-xs font-semibold text-[#2A362D] transition-colors hover:bg-[#EEF2EB] disabled:opacity-50 whitespace-nowrap"
               >

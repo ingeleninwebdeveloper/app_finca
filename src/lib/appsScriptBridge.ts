@@ -5,10 +5,14 @@ import type {
   ExpenseRecord,
   IncomeCategory,
   IncomeRecord,
+  InvestmentAdjustmentType,
+  InvestmentCategory,
+  InvestmentRecord,
   LocalCalfChange,
   LocalCowChange,
   LocalExpenseChange,
   LocalIncomeChange,
+  LocalInvestmentChange,
   LocalMilkChange,
   MilkRecord,
 } from '../types';
@@ -25,6 +29,7 @@ var COWS_SHEET_NAME = 'Finca_El_Retiro_Vacas';
 var CALVES_SHEET_NAME = 'Finca_El_Retiro_Crias';
 var EXPENSES_SHEET_NAME = 'Finca_El_Retiro_Gastos';
 var INCOMES_SHEET_NAME = 'Finca_El_Retiro_Ingresos';
+var INVESTMENTS_SHEET_NAME = 'Finca_El_Retiro_Inversiones';
 var OWNER_CODE = '${OWNER_ACCESS_CODE}';
 
 function normalizeText(value) {
@@ -94,6 +99,7 @@ function doPost(e) {
       var calvesInfo = getOrCreateSheet(folder, CALVES_SHEET_NAME, ['Nombre de la Cría', 'Fecha de Nacimiento', 'Madre']);
       var expInfo = getOrCreateSheet(folder, EXPENSES_SHEET_NAME, ['Fecha', 'Gasto', 'Valor ($)']);
       var incInfo = getOrCreateSheet(folder, INCOMES_SHEET_NAME, ['Fecha', 'Ingreso', 'Valor ($)']);
+      var invInfo = getOrCreateSheet(folder, INVESTMENTS_SHEET_NAME, ['Fecha', 'Categoría', 'Detalle', 'Valor Compra ($)', 'Tipo Ajuste', 'Ajuste Mensual ($)']);
       return jsonOut({
         ok: true,
         folderUrl: folder.getUrl(),
@@ -101,7 +107,8 @@ function doPost(e) {
         cowsUrl: cowsInfo.ss.getUrl(),
         calvesUrl: calvesInfo.ss.getUrl(),
         expensesUrl: expInfo.ss.getUrl(),
-        incomesUrl: incInfo.ss.getUrl()
+        incomesUrl: incInfo.ss.getUrl(),
+        investmentsUrl: invInfo.ss.getUrl()
       });
     }
 
@@ -312,6 +319,37 @@ function doPost(e) {
       return jsonOut({ ok: true, fileUrl: incRes.ss.getUrl(), folderUrl: folder.getUrl() });
     }
 
+    if (action === 'sync_investments') {
+      var invRes = getOrCreateSheet(folder, INVESTMENTS_SHEET_NAME, ['Fecha', 'Categoría', 'Detalle', 'Valor Compra ($)', 'Tipo Ajuste', 'Ajuste Mensual ($)']);
+      var invSheet = invRes.sheet;
+      var invChanges = payload.changes || [];
+      for (var iv = 0; iv < invChanges.length; iv++) {
+        var ivc = invChanges[iv];
+        if (ivc.action === 'delete') {
+          var invRows = invSheet.getDataRange().getValues();
+          for (var ivr = 1; ivr < invRows.length; ivr++) {
+            if (
+              formatDateCell(invRows[ivr][0]) === ivc.date &&
+              String(invRows[ivr][2]).toLowerCase() === String(ivc.concept).toLowerCase() &&
+              Math.abs(Number(invRows[ivr][3]) - Number(ivc.purchaseAmount)) < 0.01
+            ) {
+              invSheet.deleteRow(ivr + 1);
+              break;
+            }
+          }
+        } else {
+          var invNext = invSheet.getLastRow() + 1;
+          invSheet.getRange(invNext, 1).setNumberFormat('@').setValue(String(ivc.date || ''));
+          invSheet.getRange(invNext, 2).setValue(String(ivc.category || ''));
+          invSheet.getRange(invNext, 3).setValue(String(ivc.concept || ''));
+          invSheet.getRange(invNext, 4).setValue(Number(ivc.purchaseAmount || 0));
+          invSheet.getRange(invNext, 5).setValue(ivc.adjustmentType === 'appreciation' ? 'Apreciación' : 'Depreciación');
+          invSheet.getRange(invNext, 6).setValue(Number(ivc.monthlyAdjustment || 0));
+        }
+      }
+      return jsonOut({ ok: true, fileUrl: invRes.ss.getUrl(), folderUrl: folder.getUrl() });
+    }
+
     if (action === 'read_milk') {
       var rm = getOrCreateSheet(folder, MILK_SHEET_NAME, ['Fecha', 'Litros de Leche']);
       var rmVals = rm.sheet.getDataRange().getValues();
@@ -377,6 +415,31 @@ function doPost(e) {
         }
       }
       return jsonOut({ ok: true, records: incList, fileUrl: ri.ss.getUrl(), folderUrl: folder.getUrl() });
+    }
+
+    if (action === 'read_investments') {
+      var rinv = getOrCreateSheet(folder, INVESTMENTS_SHEET_NAME, ['Fecha', 'Categoría', 'Detalle', 'Valor Compra ($)', 'Tipo Ajuste', 'Ajuste Mensual ($)']);
+      var rinvVals = rinv.sheet.getDataRange().getValues();
+      var invList = [];
+      for (var rivi = 1; rivi < rinvVals.length; rivi++) {
+        var ivDate = formatDateCell(rinvVals[rivi][0]);
+        var ivCat = String(rinvVals[rivi][1] || '').trim();
+        var ivConcept = String(rinvVals[rivi][2] || '').trim();
+        var ivPurchase = Number(rinvVals[rivi][3]);
+        var ivAdjType = String(rinvVals[rivi][4] || '').trim();
+        var ivMonthly = Number(rinvVals[rivi][5]);
+        if (ivDate && ivConcept && !isNaN(ivPurchase) && ivPurchase > 0) {
+          invList.push({
+            date: ivDate,
+            category: ivCat,
+            concept: ivConcept,
+            purchaseAmount: ivPurchase,
+            adjustmentType: ivAdjType,
+            monthlyAdjustment: isNaN(ivMonthly) || ivMonthly < 0 ? 0 : ivMonthly
+          });
+        }
+      }
+      return jsonOut({ ok: true, records: invList, fileUrl: rinv.ss.getUrl(), folderUrl: folder.getUrl() });
     }
 
     if (action === 'delete_milk') {
@@ -447,6 +510,22 @@ function doPost(e) {
       return jsonOut({ ok: true });
     }
 
+    if (action === 'delete_investment') {
+      var dinv = getOrCreateSheet(folder, INVESTMENTS_SHEET_NAME, ['Fecha', 'Categoría', 'Detalle', 'Valor Compra ($)', 'Tipo Ajuste', 'Ajuste Mensual ($)']);
+      var dinvVals = dinv.sheet.getDataRange().getValues();
+      for (var dinvi = 1; dinvi < dinvVals.length; dinvi++) {
+        if (
+          formatDateCell(dinvVals[dinvi][0]) === payload.date &&
+          String(dinvVals[dinvi][2]).toLowerCase() === String(payload.concept).toLowerCase() &&
+          Math.abs(Number(dinvVals[dinvi][3]) - Number(payload.purchaseAmount)) < 0.01
+        ) {
+          dinv.sheet.deleteRow(dinvi + 1);
+          break;
+        }
+      }
+      return jsonOut({ ok: true });
+    }
+
     return jsonOut({ ok: false, error: 'Acción no reconocida' });
   } catch (err) {
     return jsonOut({ ok: false, error: String(err && err.message ? err.message : err) });
@@ -507,6 +586,7 @@ export async function pingBridge(bridgeUrl: string) {
     calvesUrl?: string;
     expensesUrl?: string;
     incomesUrl?: string;
+    investmentsUrl?: string;
   }>(bridgeUrl, {action: 'ping'});
 }
 
@@ -585,6 +665,21 @@ export async function syncIncomesViaBridge(
     folderUrl?: string;
   }>(bridgeUrl, {
     action: 'sync_incomes',
+    changes,
+    ownerCode: OWNER_ACCESS_CODE,
+  });
+}
+
+export async function syncInvestmentsViaBridge(
+  bridgeUrl: string,
+  changes: LocalInvestmentChange[]
+) {
+  return await postToAppsScript<{
+    ok: boolean;
+    fileUrl?: string;
+    folderUrl?: string;
+  }>(bridgeUrl, {
+    action: 'sync_investments',
     changes,
     ownerCode: OWNER_ACCESS_CODE,
   });
@@ -750,6 +845,57 @@ export async function readIncomesViaBridge(bridgeUrl: string): Promise<{
   };
 }
 
+export async function readInvestmentsViaBridge(bridgeUrl: string): Promise<{
+  records: InvestmentRecord[];
+  fileUrl?: string;
+  folderUrl?: string;
+}> {
+  const res = await postToAppsScript<{
+    ok: boolean;
+    records: Array<{
+      date: string;
+      category: string;
+      concept: string;
+      purchaseAmount: number;
+      adjustmentType: string;
+      monthlyAdjustment: number;
+    }>;
+    fileUrl?: string;
+    folderUrl?: string;
+  }>(bridgeUrl, {
+    action: 'read_investments',
+    ownerCode: OWNER_ACCESS_CODE,
+  });
+  const now = new Date().toISOString();
+  return {
+    fileUrl: res.fileUrl,
+    folderUrl: res.folderUrl,
+    records: (res.records || []).map((r) => {
+      const category: InvestmentCategory = String(r.category || '')
+        .toLowerCase()
+        .includes('animal')
+        ? 'Animales'
+        : 'Maquinaria y equipos';
+      const adjustmentType: InvestmentAdjustmentType =
+        category === 'Animales' &&
+        String(r.adjustmentType || '').toLowerCase().includes('apreci')
+          ? 'appreciation'
+          : 'depreciation';
+      return {
+        id: createRecordId(),
+        date: r.date,
+        category,
+        concept: r.concept,
+        purchaseAmount: r.purchaseAmount,
+        adjustmentType,
+        monthlyAdjustment: r.monthlyAdjustment || 0,
+        createdAt: now,
+        updatedAt: now,
+      };
+    }),
+  };
+}
+
 export async function deleteMilkViaBridge(
   bridgeUrl: string,
   record: MilkRecord
@@ -806,6 +952,19 @@ export async function deleteIncomeViaBridge(
     date: record.date,
     concept: record.concept,
     amount: record.amount,
+    ownerCode: OWNER_ACCESS_CODE,
+  });
+}
+
+export async function deleteInvestmentViaBridge(
+  bridgeUrl: string,
+  record: InvestmentRecord
+): Promise<void> {
+  await postToAppsScript(bridgeUrl, {
+    action: 'delete_investment',
+    date: record.date,
+    concept: record.concept,
+    purchaseAmount: record.purchaseAmount,
     ownerCode: OWNER_ACCESS_CODE,
   });
 }

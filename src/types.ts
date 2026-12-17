@@ -137,6 +137,40 @@ export interface LocalIncomeChange {
   updatedAt: string;
 }
 
+export type InvestmentCategory = 'Maquinaria y equipos' | 'Animales';
+
+export const INVESTMENT_CATEGORIES: InvestmentCategory[] = [
+  'Maquinaria y equipos',
+  'Animales',
+];
+
+export type InvestmentAdjustmentType = 'appreciation' | 'depreciation';
+
+export interface InvestmentRecord {
+  id: string;
+  date: string; // YYYY-MM-DD (fecha de compra)
+  category: InvestmentCategory;
+  concept: string;
+  purchaseAmount: number;
+  adjustmentType: InvestmentAdjustmentType;
+  monthlyAdjustment: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface LocalInvestmentChange {
+  id: string;
+  action: 'upsert' | 'delete';
+  date: string;
+  category: InvestmentCategory;
+  concept: string;
+  purchaseAmount: number;
+  adjustmentType: InvestmentAdjustmentType;
+  monthlyAdjustment: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface DriveSyncState {
   bridgeUrl?: string;
   folderId?: string;
@@ -156,21 +190,32 @@ export interface DriveSyncState {
   incomesFileId?: string;
   incomesWebViewLink?: string;
   incomesOwnerEmail?: string;
+  investmentsFileId?: string;
+  investmentsWebViewLink?: string;
+  investmentsOwnerEmail?: string;
   lastMilkSyncAt?: string;
   lastCowsSyncAt?: string;
   lastCalvesSyncAt?: string;
   lastExpensesSyncAt?: string;
   lastIncomesSyncAt?: string;
+  lastInvestmentsSyncAt?: string;
   milkPendingSync: boolean;
   cowsPendingSync: boolean;
   calvesPendingSync: boolean;
   expensesPendingSync: boolean;
   incomesPendingSync: boolean;
+  investmentsPendingSync: boolean;
 }
 
 export type UserRole = 'owner' | 'worker';
 
-export type ActiveTab = 'leche' | 'vacas' | 'gastos' | 'drive';
+export type ActiveTab =
+  | 'leche'
+  | 'vacas'
+  | 'gastos'
+  | 'inversiones'
+  | 'finanzas'
+  | 'drive';
 
 export type SyncTarget =
   | 'milk'
@@ -178,6 +223,7 @@ export type SyncTarget =
   | 'calves'
   | 'expenses'
   | 'incomes'
+  | 'investments'
   | 'finances'
   | 'both'
   | 'all';
