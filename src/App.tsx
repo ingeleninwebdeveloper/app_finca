@@ -129,8 +129,8 @@ import {
 } from './lib/appsScriptBridge';
 import {useOnlineStatus} from './hooks/useOnlineStatus';
 import {MilkSection} from './components/MilkSection';
-import {CowsSection} from './components/CowsSection';
-import {CalvesSection} from './components/CalvesSection';
+import {CowsDriveListCard, CowsSection} from './components/CowsSection';
+import {CalvesDriveListCard, CalvesSection} from './components/CalvesSection';
 import {ExpensesSection} from './components/ExpensesSection';
 import {InvestmentsSection} from './components/InvestmentsSection';
 import {FinancialManagementSection} from './components/FinancialManagementSection';
@@ -558,6 +558,11 @@ export default function App() {
   const [cowToEdit, setCowToEdit] = useState<{
     cow?: CowRecord;
     local?: LocalCowChange;
+    token: number;
+  } | null>(null);
+  const [calfToEdit, setCalfToEdit] = useState<{
+    calf?: CalfRecord;
+    local?: LocalCalfChange;
     token: number;
   } | null>(null);
 
@@ -4967,54 +4972,100 @@ export default function App() {
         )}
 
         {activeTab === 'vacas' && (
-          <div className="space-y-8">
-            <CowsSection
-              localChanges={localCowChanges}
-              driveCows={isWorkerMode ? [] : driveCows}
-              driveLoaded={!isWorkerMode && driveCowsLoaded}
-              isLoadingDrive={isLoadingDriveCows}
-              syncState={syncState}
-              isOnline={isOnline}
-              isSyncing={isSyncing}
-              hasAccessToken={hasAccessToken || Boolean(syncState.bridgeUrl)}
-              isWorkerMode={isWorkerMode}
-              cowToEdit={cowToEdit}
-              onSaveLocal={handleSaveCowLocalOnly}
-              onSaveAndUpdateDrive={handleSaveAndUpdateCows}
-              onDeleteLocalChange={(change) =>
-                setDeleteIntent({kind: 'local-cow', item: change})
-              }
-              onDeleteDriveCow={(cow) =>
-                setDeleteIntent({kind: 'drive-cow', item: cow})
-              }
-              onLoadDriveCows={() => void loadDriveCows(false)}
-              onOpenDirectoryModal={handleOpenCowsDirectory}
-              onDownloadLocalExcel={handleDownloadCowsExcel}
-            />
+          <div className="space-y-6">
+            {/* Opciones de registro: en computador Vacas (izq) y Crías (der); en celular/tablet Vacas arriba y Crías abajo */}
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-2 lg:items-start">
+              <CowsSection
+                localChanges={localCowChanges}
+                driveCows={isWorkerMode ? [] : driveCows}
+                driveLoaded={!isWorkerMode && driveCowsLoaded}
+                isLoadingDrive={isLoadingDriveCows}
+                syncState={syncState}
+                isOnline={isOnline}
+                isSyncing={isSyncing}
+                hasAccessToken={hasAccessToken || Boolean(syncState.bridgeUrl)}
+                isWorkerMode={isWorkerMode}
+                cowToEdit={cowToEdit}
+                onSaveLocal={handleSaveCowLocalOnly}
+                onSaveAndUpdateDrive={handleSaveAndUpdateCows}
+                onDeleteLocalChange={(change) =>
+                  setDeleteIntent({kind: 'local-cow', item: change})
+                }
+                onDeleteDriveCow={(cow) =>
+                  setDeleteIntent({kind: 'drive-cow', item: cow})
+                }
+                onLoadDriveCows={() => void loadDriveCows(false)}
+                onOpenDirectoryModal={handleOpenCowsDirectory}
+                onDownloadLocalExcel={handleDownloadCowsExcel}
+              />
 
-            <CalvesSection
-              localChanges={localCalfChanges}
-              driveCalves={isWorkerMode ? [] : driveCalves}
-              driveCows={isWorkerMode ? [] : driveCows}
-              localCowChanges={localCowChanges}
-              driveLoaded={!isWorkerMode && driveCalvesLoaded}
-              isLoadingDrive={isLoadingDriveCalves}
-              syncState={syncState}
-              isOnline={isOnline}
-              isSyncing={isSyncing}
-              hasAccessToken={hasAccessToken || Boolean(syncState.bridgeUrl)}
-              isWorkerMode={isWorkerMode}
-              onSaveLocal={handleSaveCalfLocalOnly}
-              onSaveAndUpdateDrive={handleSaveAndUpdateCalves}
-              onDeleteLocalChange={(change) =>
-                setDeleteIntent({kind: 'local-calf', item: change})
-              }
-              onDeleteDriveCalf={(calf) =>
-                setDeleteIntent({kind: 'drive-calf', item: calf})
-              }
-              onLoadDriveCalves={() => void loadDriveCalves(false)}
-              onDownloadLocalExcel={handleDownloadCalvesExcel}
-            />
+              <CalvesSection
+                localChanges={localCalfChanges}
+                driveCalves={isWorkerMode ? [] : driveCalves}
+                driveCows={isWorkerMode ? [] : driveCows}
+                localCowChanges={localCowChanges}
+                driveLoaded={!isWorkerMode && driveCalvesLoaded}
+                isLoadingDrive={isLoadingDriveCalves}
+                syncState={syncState}
+                isOnline={isOnline}
+                isSyncing={isSyncing}
+                hasAccessToken={hasAccessToken || Boolean(syncState.bridgeUrl)}
+                isWorkerMode={isWorkerMode}
+                calfToEdit={calfToEdit}
+                onSaveLocal={handleSaveCalfLocalOnly}
+                onSaveAndUpdateDrive={handleSaveAndUpdateCalves}
+                onDeleteLocalChange={(change) =>
+                  setDeleteIntent({kind: 'local-calf', item: change})
+                }
+                onDeleteDriveCalf={(calf) =>
+                  setDeleteIntent({kind: 'drive-calf', item: calf})
+                }
+                onLoadDriveCalves={() => void loadDriveCalves(false)}
+                onDownloadLocalExcel={handleDownloadCalvesExcel}
+              />
+            </div>
+
+            {/* Listas de animales registrados después de las opciones de registro */}
+            {!isWorkerMode && (
+              <div className="grid grid-cols-1 gap-6 lg:grid-cols-2 lg:items-start">
+                <CowsDriveListCard
+                  localChanges={localCowChanges}
+                  driveCows={driveCows}
+                  driveLoaded={driveCowsLoaded}
+                  isLoadingDrive={isLoadingDriveCows}
+                  syncState={syncState}
+                  isOnline={isOnline}
+                  hasAccessToken={hasAccessToken || Boolean(syncState.bridgeUrl)}
+                  onEditDriveCow={(cow) =>
+                    setCowToEdit({cow, token: Date.now()})
+                  }
+                  onDeleteDriveCow={(cow) =>
+                    setDeleteIntent({kind: 'drive-cow', item: cow})
+                  }
+                  onLoadDriveCows={() => void loadDriveCows(false)}
+                  onOpenDirectoryModal={handleOpenCowsDirectory}
+                  onDownloadLocalExcel={handleDownloadCowsExcel}
+                />
+
+                <CalvesDriveListCard
+                  localChanges={localCalfChanges}
+                  driveCalves={driveCalves}
+                  driveLoaded={driveCalvesLoaded}
+                  isLoadingDrive={isLoadingDriveCalves}
+                  syncState={syncState}
+                  isOnline={isOnline}
+                  hasAccessToken={hasAccessToken || Boolean(syncState.bridgeUrl)}
+                  onEditDriveCalf={(calf) =>
+                    setCalfToEdit({calf, token: Date.now()})
+                  }
+                  onDeleteDriveCalf={(calf) =>
+                    setDeleteIntent({kind: 'drive-calf', item: calf})
+                  }
+                  onLoadDriveCalves={() => void loadDriveCalves(false)}
+                  onDownloadLocalExcel={handleDownloadCalvesExcel}
+                />
+              </div>
+            )}
           </div>
         )}
 
