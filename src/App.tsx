@@ -1522,11 +1522,19 @@ export default function App() {
         return;
       }
       await Promise.all([
+        loadDriveMilk(true),
         loadDriveExpenses(silentIfMissing),
         loadDriveIncomes(silentIfMissing),
       ]);
     },
-    [isOnline, isWorkerMode, loadDriveExpenses, loadDriveIncomes, showFeedback]
+    [
+      isOnline,
+      isWorkerMode,
+      loadDriveExpenses,
+      loadDriveIncomes,
+      loadDriveMilk,
+      showFeedback,
+    ]
   );
 
   const loadAllFinancialData = useCallback(
@@ -1624,7 +1632,7 @@ export default function App() {
     syncState.bridgeUrl,
   ]);
 
-  // Cargar automáticamente gastos e ingresos desde Drive al entrar a "Gastos" (Propietario)
+  // Cargar automáticamente leche, gastos e ingresos desde Drive al entrar a "Gastos" (Propietario)
   useEffect(() => {
     if (
       !isWorkerMode &&
@@ -1632,6 +1640,9 @@ export default function App() {
       (hasAccessToken || Boolean(syncState.bridgeUrl)) &&
       isOnline
     ) {
+      if (!driveMilkLoaded && !isLoadingDriveMilk) {
+        void loadDriveMilk(true);
+      }
       if (!driveExpensesLoaded && !isLoadingDriveExpenses) {
         void loadDriveExpenses(true);
       }
@@ -1643,13 +1654,16 @@ export default function App() {
     activeTab,
     driveExpensesLoaded,
     driveIncomesLoaded,
+    driveMilkLoaded,
     hasAccessToken,
     isLoadingDriveExpenses,
     isLoadingDriveIncomes,
+    isLoadingDriveMilk,
     isOnline,
     isWorkerMode,
     loadDriveExpenses,
     loadDriveIncomes,
+    loadDriveMilk,
     syncState.bridgeUrl,
   ]);
 
@@ -5007,6 +5021,12 @@ export default function App() {
         {!isWorkerMode && activeTab === 'gastos' && (
           <ExpensesSection
             isWorkerMode={isWorkerMode}
+            milkRecords={applyMilkChangesToDriveList(
+              driveMilkRecords,
+              localMilkChanges
+            )}
+            driveMilkLoaded={driveMilkLoaded}
+            isLoadingDriveMilk={isLoadingDriveMilk}
             localExpenseChanges={localExpenseChanges}
             driveExpenses={driveExpenses}
             driveExpensesLoaded={driveExpensesLoaded}

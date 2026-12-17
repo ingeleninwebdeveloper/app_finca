@@ -108,7 +108,6 @@ export type IncomeCategory =
   | 'Otro';
 
 export const INCOME_CATEGORIES: IncomeCategory[] = [
-  'Venta de leche',
   'Venta de animales',
   'Venta de queso / derivados',
   'Otro',
