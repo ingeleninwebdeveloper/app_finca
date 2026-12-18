@@ -21,7 +21,7 @@ export interface MonthlyFinancialSummary {
   investmentAppreciation: number;
   investmentDepreciation: number;
   investmentNetValuation: number; // Apreciación - depreciación
-  investmentUtility: number; // Apreciación - depreciación - compra de inversiones
+  investmentUtility: number; // Compra de inversiones + apreciación - depreciación
   totalUtility: number; // Utilidad (ingresos - gastos) + utilidad inversiones
   accumulatedAssetValue: number; // Valor contable acumulado de las inversiones al cierre del mes
 }
@@ -175,7 +175,7 @@ export function buildMonthlyFinancialSummaries(params: {
     const roundedDep = Math.round(investmentDepreciation);
     const roundedPurchases = Math.round(investmentPurchases);
     const investmentNetValuation = roundedApp - roundedDep;
-    const investmentUtility = roundedApp - roundedDep - roundedPurchases;
+    const investmentUtility = roundedPurchases + roundedApp - roundedDep;
     const totalUtility = operatingUtility + investmentUtility;
 
     return {

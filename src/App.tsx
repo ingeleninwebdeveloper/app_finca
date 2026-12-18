@@ -4843,11 +4843,11 @@ export default function App() {
         <section className="relative overflow-hidden rounded-2xl border border-[#DCE2D8] bg-[#1B4332]">
           {!heroImageFailed && (
             <img
-              src="/src/assets/images/hero_finca_el_retiro_1796747988536.jpg"
-              alt="Potreros y vacas lecheras de la finca El Retiro al amanecer"
+              src="/assets/aistudio/WhatsApp_Image_2026-12-14_at_11.53.14_AM_142fa672.jpeg"
+              alt="Potreros verdes y vacas de la finca El Retiro"
               referrerPolicy="no-referrer"
               onError={() => setHeroImageFailed(true)}
-              className="absolute inset-0 h-full w-full object-cover object-center"
+              className="absolute inset-0 h-full w-full object-cover object-[center_48%]"
             />
           )}
           <div

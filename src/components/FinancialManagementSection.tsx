@@ -440,8 +440,8 @@ export const FinancialManagementSection: React.FC<
                       : 'compras realizadas'}
                   </p>
                 </div>
-                <span className="font-mono-tabular text-sm font-bold text-amber-950">
-                  −{formatCOP(activeSummary.investmentPurchases)}
+                <span className="font-mono-tabular text-sm font-bold text-[#1B4332]">
+                  +{formatCOP(activeSummary.investmentPurchases)}
                 </span>
               </div>
 
@@ -479,7 +479,7 @@ export const FinancialManagementSection: React.FC<
                     Utilidad de inversiones
                   </p>
                   <p className="text-xs text-[#526056]">
-                    Valor estimado de activos al cierre:{' '}
+                    Compra + apreciación − depreciación · Valor actual:{' '}
                     <span className="font-mono-tabular font-semibold text-[#18221B]">
                       {formatCOP(activeSummary.accumulatedAssetValue)}
                     </span>
@@ -566,7 +566,7 @@ export const FinancialManagementSection: React.FC<
                     </span>
                     <span aria-hidden="true"> · </span>
                     <span className="font-mono-tabular">
-                      Compras inv. {formatCOP(item.investmentPurchases)}
+                      Compras inv. +{formatCOP(item.investmentPurchases)}
                     </span>
                     {(item.investmentAppreciation > 0 ||
                       item.investmentDepreciation > 0) && (
